@@ -1,0 +1,122 @@
+# Foundation Model Dataset Configuration
+# Optimized for high-quality MCS separation and generalization
+
+dataset:
+  name: "ls_data_foundation_v1"
+  description: "Foundation model dataset with improved MCS separation"
+  
+  # MCS configurations
+  mcs_classes:
+    - "QPSK_1/2"
+    - "QPSK_1/3" 
+    - "QPSK_3/4"
+    - "QAM16_1/2"
+    - "QAM16_3/4"
+    - "QAM64_2/3"
+    - "QAM64_3/4"
+  
+  # Wireless scenarios
+  scenarios:
+    - name: "city_7_sandiego_3p5_lwm"
+      standard: "LTE"
+      frequency: 2.5e9
+      profile: "D"
+    - name: "city_19_oklahoma_3p5_lwm" 
+      standard: "5G"
+      frequency: 3.5e9
+      profile: "E"
+  
+  # Signal generation parameters
+  signal_generation:
+    samples_per_mcs: 1000
+    vec_length: 32768
+    diversity_ratio: 0.3          # 30% diverse, 70% fixed
+    energy_normalization: false   # CRITICAL: Keep energy differences!
+    seed: 42
+  
+  # Channel parameters
+  channel:
+    snr_levels: [20]              # Focus on 20dB for foundation training
+    speed_conditions: ["static"]   # Start with static, add mobility later
+    position_diversity: true
+    num_positions: 100
+    samples_per_position: 10
+
+# Spectrogram generation
+spectrogram:
+  log_scale: "10log"              # Better than 20*log10
+  target_size: [128, 128]         # Standard size
+  fs: 200e3                       # Sampling frequency
+  adaptive_windowing: true        # MCS-optimized windowing
+  
+  # Windowing parameters
+  window_config:
+    nperseg: 32
+    noverlap: 24
+    window: "hann"
+  
+  fft_size: 512
+
+# Quality control
+quality:
+  min_separation_ratio: 2.0       # Minimum MCS separation requirement
+  validation_split: 0.2           # 20% for validation
+  test_split: 0.1                 # 10% for testing
+  
+  # Quality metrics to track
+  metrics:
+    - "separation_ratio"
+    - "intra_class_variance"
+    - "inter_class_distance"
+    - "dynamic_range"
+    - "energy_preservation"
+
+# Training optimization
+training:
+  # Phase-based training strategy
+  phases:
+    - phase: 1
+      name: "mcs_characteristics"
+      diversity_ratio: 0.1        # 90% fixed, 10% diverse
+      epochs: 30
+      focus: "MCS separation"
+      
+    - phase: 2  
+      name: "balanced_training"
+      diversity_ratio: 0.3        # 70% fixed, 30% diverse
+      epochs: 50
+      focus: "Balance separation + generalization"
+      
+    - phase: 3
+      name: "generalization"
+      diversity_ratio: 0.5        # 50% fixed, 50% diverse  
+      epochs: 20
+      focus: "Generalization ability"
+
+# Output configuration
+output:
+  base_path: "./datasets/foundation_model"
+  format: "hdf5"                  # Efficient storage
+  compression: "gzip"
+  chunk_size: 1000
+  
+  # Metadata to save
+  metadata:
+    - "mcs_labels"
+    - "snr_values" 
+    - "scenario_names"
+    - "generation_timestamp"
+    - "quality_metrics"
+    - "configuration_hash"
+
+# Logging and monitoring
+logging:
+  level: "INFO"
+  file: "foundation_dataset_generation.log"
+  console: true
+  
+  # Progress tracking
+  progress:
+    log_interval: 100             # Log every 100 samples
+    save_intermediate: true       # Save intermediate results
+    checkpoint_interval: 5000     # Checkpoint every 5000 samples
