@@ -43,7 +43,7 @@ ls_data/
 │   └── mcs_optimizer.py         # MCS separation optimization
 ├── config/
 │   ├── foundation_model.yaml    # Foundation model training config
-│   ├── downstream_task.yaml     # Downstream task config
+│   ├── downstr으해줘일ㅜㅇ에 놓eam_task.yaml     # Downstream task config
 │   └── validation.yaml          # Validation and testing config
 ├── tools/
 │   ├── validate_separation.py   # t-SNE separation analysis
