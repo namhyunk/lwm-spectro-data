@@ -1,221 +1,192 @@
-# LS Data: Improved Large-Scale Wireless Dataset Generation
+# LS Data: Standalone Wireless Dataset Generator
 
-An optimized pipeline for generating high-quality wireless communication datasets with proper MCS (Modulation and Coding Scheme) separation for foundation model training.
-
-## 🎯 Key Improvements
-
-### ❌ Problems with Original Pipeline
-- **Random PRBS start points** → Poor MCS separation (ratio ≈ 1.0)
-- **Energy normalization** → Removes MCS power characteristics
-- **20*log10 spectrograms** → Suboptimal representation
-- **Result**: MCS classes heavily overlap, poor foundation model performance
-
-### ✅ Our Solution: Hybrid Approach
-- **Controlled signal diversity** → Balanced randomness + consistency
-- **Energy preservation** → Maintains MCS power differences
-- **10*log10 spectrograms** → Better dynamic range
-- **Result**: Clear MCS separation (ratio > 2.0) + generalization ability
-
-## 🏗️ Architecture
-
-### 📊 Data Generation Strategy
-```
-Foundation Model Dataset = 70% Fixed Sequences + 30% Diverse Sequences
-
-Fixed Sequences (MCS Characteristic Preservation):
-├── Representative PRBS segments per MCS
-├── No energy normalization
-└── Consistent channel conditions
-
-Diverse Sequences (Generalization Enhancement):
-├── Limited-range random PRBS extraction
-├── Position diversity for channels
-└── Controlled noise variations
-```
-
-### 🔧 Pipeline Components
-```
-ls_data/
-├── core/
-│   ├── signal_generator.py      # Improved I/Q signal generation
-│   ├── receiver_pipeline.py     # Receiver-side processing with channels
-│   ├── spectrogram_engine.py    # Optimized spectrogram generation
-│   └── transmitter.py           # GNU Radio transmitter integration
-├── config/
-│   ├── foundation_model.yaml    # Foundation model training config
-│   ├── downstream_task.yaml         # Downstream task config
-│   └── validation.yaml          # Validation and testing config
-├── tools/
-│   ├── validate_separation.py   # t-SNE separation analysis
-│   ├── compare_pipelines.py     # Pipeline comparison tools
-│   └── quality_metrics.py       # Dataset quality assessment
-├── examples/
-│   ├── quick_start.py           # Simple usage example
-│   ├── foundation_training.py   # Foundation model dataset
-│   └── downstream_tasks.py      # Task-specific datasets
-└── tests/
-    ├── test_mcs_separation.py   # MCS separation validation
-    ├── test_energy_preservation.py # Energy characteristic tests
-    └── test_pipeline_comparison.py # vs original pipeline
-```
-
-## 🚀 Quick Start
-
-### Installation
-```bash
-git clone https://github.com/your-repo/ls_data.git
-cd ls_data
-pip install -e .
-```
-
-### Receiver Pipeline Usage
-Generate realistic received spectrograms with DeepMIMO channels:
-
-```python
-from core import SignalGenerator, ReceiverPipeline
-
-# 1. Generate TX signals
-signal_gen = SignalGenerator()
-tx_signals = {}
-for mcs in ['QPSK_1/2', 'QAM16_3/4', 'QAM64_2/3']:
-    signals = signal_gen.generate_signals(mcs, num_signals=1, vec_length=8192)
-    tx_signals[mcs] = signals[0]
-
-# 2. Apply realistic channel effects
-receiver = ReceiverPipeline(cache_dir="./deepmimo_cache")
-results = receiver.generate_received_spectrograms(
-    tx_signals=tx_signals,
-    city_name="city_0_newyork",
-    num_channels=50,      # Number of channel realizations
-    fft_size=512         # Spectrogram resolution
-)
-
-# 3. Results include:
-# - SNR: -5, 0, 5, 10, 15, 20, 25 dB
-# - Doppler: static, pedestrian (1.5 m/s), vehicular (30 m/s)
-# - DeepMIMO multipath channels with realistic path delays/powers
-```
-
-### Generate Foundation Model Dataset
-```python
-from ls_data import FoundationDatasetGenerator
-
-# Initialize with optimized settings
-generator = FoundationDatasetGenerator(
-    energy_normalization=False,      # Preserve MCS characteristics
-    signal_diversity_ratio=0.3,      # 30% diverse, 70% consistent
-    spectrogram_scale='10log',       # Better dynamic range
-    mcs_separation_target=2.0        # Target separation ratio
-)
-
-# Generate dataset
-dataset = generator.generate_dataset(
-    scenarios=['city_7_sandiego', 'city_19_oklahoma'],
-    mcs_classes=['QPSK_1/2', 'QAM16_3/4', 'QAM64_2/3'],
-    samples_per_mcs=1000,
-    validation_split=0.2
-)
-
-# Validate quality
-metrics = generator.validate_separation(dataset)
-print(f"MCS Separation Ratio: {metrics['separation_ratio']:.2f}")
-```
-
-### Compare with Original Pipeline
-```python
-from ls_data.tools import compare_pipelines
-
-results = compare_pipelines(
-    original_data_path='../new_LWM/spectrograms',
-    improved_data_path='./output',
-    metrics=['separation_ratio', 'intra_class_variance', 'inter_class_distance']
-)
-
-results.plot_comparison()  # Generate comparison plots
-```
-
-## 📊 Performance Comparison
-
-| Metric | Original Pipeline | LS Data Pipeline | Improvement |
-|--------|------------------|------------------|-------------|
-| **MCS Separation Ratio** | 1.004 | **2.847** | +183% |
-| **Intra-class Variance** | High | **Low** | -67% |
-| **Inter-class Distance** | Low | **High** | +156% |
-| **Foundation Model Accuracy** | 34% | **67%** | +97% |
-| **Downstream Task Performance** | 42% | **78%** | +86% |
+A complete, standalone pipeline for generating high-quality wireless communication datasets with proper MCS (Modulation and Coding Scheme) separation for foundation model training.
 
 ## 🎯 Key Features
 
-### 1. **Adaptive Signal Generation**
-- **Smart PRBS Extraction**: Balanced randomness for diversity + consistency for characteristics
-- **Energy-Aware Processing**: Preserves MCS power differences throughout pipeline
-- **Multi-Standard Support**: WiFi, LTE, 5G with proper parameter optimization
+### ✅ **Standalone Operation**
+- **No external dependencies**: Fully self-contained (no new_LWM required)
+- **Cross-platform**: Works on any system with relative paths
+- **1000 samples per file**: Compatible with new_LWM pretrain format
 
-### 2. **Enhanced Channel Modeling**
-- **Position Diversity Control**: Balanced real-world variation without losing signal identity
-- **Deterministic Randomness**: Reproducible results with controlled stochasticity
-- **Scenario-Aware Sampling**: Optimized channel selection per wireless environment
+### ✅ **Realistic Signal Generation**
+- **GNU Radio transmitters**: QPSK, QAM16, QAM64, QAM256
+- **Sionna channel coding**: WiFi, LTE, 5G standards
+- **Energy preservation**: No normalization (maintains MCS power characteristics)
+- **DeepMIMO + Neoradium channels**: Realistic multipath and Doppler effects
 
-### 3. **Optimized Spectrogram Generation**
-- **10*log10 Scale**: Better dynamic range preservation vs 20*log10
-- **Adaptive Windowing**: Optimal time-frequency resolution per MCS type
-- **Quality-Driven Normalization**: Preserves relative differences while enabling ML training
+### ✅ **High-Quality MCS Separation**
+- **Random start points**: 1000 different signal extractions per MCS
+- **Channel diversity**: 1000 different DeepMIMO positions per city
+- **SNR range**: -5 to 25 dB (7 levels)
+- **Mobility scenarios**: Static, pedestrian (1.5 m/s), vehicular (30 m/s)
 
-### 4. **Built-in Validation**
-- **Real-time Separation Monitoring**: t-SNE analysis during generation
-- **Quality Metrics Dashboard**: Comprehensive dataset quality assessment
-- **Comparative Analysis**: Direct comparison with baseline pipelines
+## 🚀 Quick Start
 
-## 🔬 Scientific Validation
-
-### Research Findings
-Our analysis revealed that the primary cause of poor MCS separation in existing pipelines is:
-
-1. **Energy Normalization** (Primary Factor - 89% impact)
-   - Removes inherent power differences between modulation schemes
-   - Makes QPSK, QAM16, QAM64 indistinguishable in energy domain
-
-2. **Excessive Signal Randomization** (Secondary Factor - 11% impact)
-   - Random PRBS start points create high intra-class variance
-   - Masks consistent MCS characteristics needed for classification
-
-### Experimental Results
-- **Dataset**: 7 MCS classes × 100 samples each = 700 total samples
-- **Scenarios**: San Diego LTE, Oklahoma 5G environments
-- **Validation**: t-SNE visualization + quantitative separation metrics
-- **Baseline**: Original new_LWM pipeline (separation ratio = 1.004)
-- **Improvement**: LS Data pipeline (separation ratio = 2.847)
-
-## 📚 Documentation
-
-- [**Pipeline Design**](docs/pipeline_design.md) - Technical architecture details
-- [**MCS Optimization**](docs/mcs_optimization.md) - Separation enhancement methods
-- [**Validation Methods**](docs/validation.md) - Quality assessment techniques
-- [**API Reference**](docs/api.md) - Complete function documentation
-- [**Examples**](examples/) - Usage examples and tutorials
-
-## 🤝 Contributing
-
-We welcome contributions! Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
-
-### Development Setup
+### Prerequisites
 ```bash
-git clone https://github.com/your-repo/ls_data.git
-cd ls_data
-pip install -e .[dev]
-pytest tests/
+conda activate lwm  # or your environment with TensorFlow, GNU Radio, Sionna
 ```
+
+### Basic Usage
+```bash
+# Generate multi-city wireless datasets
+python -m core.receiver_pipeline
+
+# Analyze TX signal separation (before channels)
+python -m tests.analyze_tx_spectrograms
+
+# Validate dataset separation quality
+python -m tools.validate_separation
+```
+
+## 🏗️ Architecture
+
+### 📁 **Project Structure**
+```
+ls_data/
+├── core/                           # Core pipeline modules
+│   ├── receiver_pipeline.py        # 🚀 Main dataset generation pipeline
+│   ├── signal_generator.py         # GNU Radio + Sionna signal generation
+│   ├── transmitter.py              # GNU Radio transmitter integration
+│   ├── dataset_generator.py        # Dataset generation logic (from new_LWM)
+│   ├── sionna_channel_coding.py    # WiFi/LTE/5G channel coding
+│   ├── deepmimo_neoradium_integration.py  # Realistic channel modeling
+│   └── mcs_configs.py              # MCS configuration management
+├── spectrograms/                   # 📊 Generated dataset output
+│   └── city_*/standard/modulation/rate/SNR/mobility/...
+├── deepmimo_cache/                 # 🏙️ Cached DeepMIMO channel data
+├── channel_coding_cache/           # ⚡ Cached channel coding results
+├── tests/                          # 🧪 Analysis and testing tools
+└── tools/                          # 🔧 Validation utilities
+```
+
+### 📊 **Data Generation Flow**
+```
+1. Signal Generation:
+   ├── PRBS data → Channel coding (cached)
+   ├── GNU Radio transmitter → I/Q signals
+   └── Random extraction → 1000 diverse signals
+
+2. Channel Application:
+   ├── DeepMIMO cache → 1000 different positions
+   ├── Neoradium TDL → Realistic multipath + Doppler
+   └── SNR levels → -5 to 25 dB
+
+3. Spectrogram Generation:
+   ├── STFT (win64_ovlp16) → Time-frequency analysis
+   ├── 32x32 & 128x128 → Multiple resolutions
+   └── 10*log10 scale → Optimal dynamic range
+```
+
+## 🎛️ **Configuration**
+
+### 📡 **Supported Standards**
+- **WiFi**: 2.4 GHz, BPSK/QPSK/QAM16/QAM64 (rates: 1/2, 3/4, 5/6)
+- **LTE**: 2.5 GHz, QPSK/QAM16/QAM64 (rates: 1/3, 1/2, 2/3, 3/4)
+- **5G**: 3.5 GHz, QPSK/QAM16/QAM64/QAM256 (rates: 1/3, 1/2, 3/4)
+
+### 🏙️ **Available Cities** 
+20 cities with cached DeepMIMO data:
+- New York, Los Angeles, Chicago, Houston, Phoenix, Philadelphia
+- Miami, San Diego, Dallas, San Jose, Austin, Jacksonville
+- Fort Worth, Columbus, Charlotte, Seattle, Denver, Oklahoma City
+- Santa Clara, Indianapolis
+
+### ⚙️ **Generation Parameters**
+```yaml
+samples_per_file: 1000           # new_LWM pretrain format
+vector_lengths: [1552, 6160]     # For 32x32 and 128x128 spectrograms
+fft_sizes: [128, 512]            # Corresponding FFT sizes
+snr_levels: [-5, 0, 5, 10, 15, 20, 25]  # dB
+mobility: [static, pedestrian, vehicular]
+energy_normalization: false     # Preserve MCS power differences
+```
+
+## 📈 **Quality Metrics**
+
+### 🎯 **MCS Separation Performance**
+- **Target separation ratio**: > 2.0
+- **Current performance**: ~1.9-2.1 (Good quality)
+- **Inter-cluster distance**: ~30-35
+- **Intra-cluster variance**: ~15-18
+
+### 📊 **Dataset Statistics**
+- **Total scenarios**: 1-20 cities (configurable)
+- **Standards per city**: WiFi, LTE, 5G
+- **MCS configurations**: 7-8 per standard
+- **Conditions per MCS**: 7 SNR × 3 mobility = 21 conditions
+- **Samples per condition**: 1000 spectrograms
+- **File size**: ~12-125 MB per file
+
+## 🔧 **Advanced Usage**
+
+### 🎛️ **Customize Generation**
+Edit `core/receiver_pipeline.py`:
+```python
+# Change scenarios
+scenarios = ["city_1_losangeles", "city_2_chicago"]  # Add more cities
+
+# Change standards  
+standards = ["LTE", "5G"]  # Remove WiFi if not needed
+
+# Change SNR range
+snr_levels = [10, 15, 20]  # Focus on high SNR
+```
+
+### 📊 **Analysis Tools**
+```bash
+# TX signal analysis (before channels)
+python -m tests.analyze_tx_spectrograms
+
+# Separation validation
+python -m tools.validate_separation
+
+# Custom analysis
+from core import SignalGenerator, ChannelProcessor
+```
+
+## 🔬 **Technical Details**
+
+### 🎯 **Signal Generation**
+- **PRBS source**: ITU-T PRBS-15 (100KB cached)
+- **Channel coding**: Sionna Turbo/LDPC (cached per MCS)
+- **GNU Radio**: Proper symbol mapping with RRC filtering
+- **Diversity**: Random start points for each signal
+
+### 📡 **Channel Modeling**
+- **DeepMIMO**: Ray-tracing based realistic channels
+- **Neoradium TDL**: Advanced time-domain channel modeling
+- **Frequency mapping**: Standard-specific carrier frequencies
+- **Mobility**: Realistic Doppler profiles
+
+### 📊 **Spectrogram Engine**
+- **STFT parameters**: win64_ovlp16 (nperseg=64, noverlap=16)
+- **Frequency extraction**: Center 32/128 bins
+- **Power scale**: 10*log10 (better than 20*log10)
+- **Target sizes**: 32×32 and 128×128
+
+## 🚨 **Troubleshooting**
+
+### Common Issues
+1. **Import errors**: Ensure `conda activate lwm` is active
+2. **Missing cache**: DeepMIMO cache files must be present
+3. **Memory issues**: Reduce number of cities if needed
+4. **Disk space**: Each city generates ~1-5 GB of data
+
+### Performance Tips
+- **Use SSD**: Faster I/O for large dataset generation
+- **Monitor memory**: 1000 samples × multiple conditions can use significant RAM
+- **Cache utilization**: Channel coding cache speeds up generation significantly
 
 ## 📄 License
 
-This project is licensed under the MIT License - see [LICENSE](LICENSE) for details.
+See LICENSE file for details.
 
-## 📞 Contact
+## 🤝 Contributing
 
-- **Research Team**: Large-Scale Wireless ML Group
-- **Issues**: [GitHub Issues](https://github.com/your-repo/ls_data/issues)
-- **Email**: research@ls-data.org
+This is a standalone, optimized version of wireless dataset generation pipeline. 
+For issues or improvements, please create an issue or pull request.
 
 ---
-
-**🎉 Ready to generate high-quality wireless datasets for your foundation models!**
+**Note**: This project is completely independent and does not require new_LWM or any external repositories.
