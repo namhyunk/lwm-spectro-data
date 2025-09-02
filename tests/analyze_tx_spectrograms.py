@@ -100,7 +100,7 @@ def generate_tx_spectrograms_current_pipeline():
                     # Generate spectrogram (new_LWM method)
                     f, t, Zxx = signal.stft(
                         tx_segment,
-                        fs=1e6,
+                        fs=200e3,  # Changed to 200kHz to match new_LWM default
                         window='hann',
                         nperseg=64,  # Match RX for consistent analysis
                         noverlap=16,  # Match RX for consistent analysis

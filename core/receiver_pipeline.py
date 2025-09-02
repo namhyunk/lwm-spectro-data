@@ -105,11 +105,12 @@ class ChannelProcessor:
         
         return rx_signal
     
-    def _generate_spectrogram(self, signal: np.ndarray, fft_size: int, 
-                            sample_rate: float, target_size: int = 128) -> np.ndarray:
+    def _generate_spectrogram(self, signal: np.ndarray, fft_size: int,
+                            sample_rate: float, target_size: int = 128,
+                            apply_enhancement: bool = True) -> np.ndarray:
         """Generate spectrogram (32x32 or 128x128)"""
         
-        # STFT calculation (use full signal length for better MCS characteristics)
+        # STFT calculation (optimized for MCS separation with 200kHz sampling)
         nperseg = 64
         noverlap = 16
         hop_length = nperseg - noverlap  # 48
@@ -156,10 +157,32 @@ class ChannelProcessor:
         
         # dB conversion
         spectrogram_db = 10 * np.log10(spectrogram_cropped + 1e-12)
-        
 
-        
+        # Apply combined enhancement for improved MCS separation
+        if apply_enhancement:
+            spectrogram_db = self._apply_combined_enhancement(spectrogram_db)
+
         return spectrogram_db
+
+    def _apply_combined_enhancement(self, spectrogram: np.ndarray) -> np.ndarray:
+        """Apply combined signal enhancement for improved MCS separation"""
+        from scipy.signal import wiener
+        from scipy.ndimage import gaussian_filter
+
+        # Step 1: Wiener filtering (noise reduction)
+        filtered = wiener(spectrogram, mysize=3)
+
+        # Step 2: Gaussian smoothing (reduce high-frequency noise)
+        smoothed = gaussian_filter(filtered, sigma=0.5)
+
+        # Step 3: Contrast enhancement (amplify MCS differences)
+        enhanced = (smoothed - np.min(smoothed)) / (np.max(smoothed) - np.min(smoothed) + 1e-8)
+
+        # Step 4: Adaptive thresholding (remove low-power noise)
+        threshold = np.percentile(enhanced, 10)
+        enhanced[enhanced < threshold] = 0
+
+        return enhanced
     
 def create_multi_city_dataset():
     """Generate multi-city wireless dataset using new_LWM proven approach"""
@@ -172,9 +195,12 @@ def create_multi_city_dataset():
     
     # Configuration: All scenarios with all standards
     scenarios = ["city_1_losangeles"]  # Fast testing: single city (uncomment below for multi-city)
-     # scenarios = ["city_1_losangeles", "city_2_chicago", "city_3_houston", "city_4_phoenix"]  # Full multi-city for production 
+     # scenarios = ["city_1_losangeles", "city_2_chicago", "city_3_houston", "city_4_phoenix"]  # Full multi-city for production
     standards = ["LTE"]
     # standards = ["WiFi", "LTE", "5G"]
+
+    # Enhancement configuration
+    apply_spectrogram_enhancement = True  # Enable combined enhancement for better MCS separation
          # Spectrogram configurations (new_LWM settings)
     square_configs = [
          # (1552, 128, '32x32', {'nperseg': 16, 'noverlap': 12}),
@@ -325,7 +351,8 @@ def create_multi_city_dataset():
                                             # Generate spectrogram
                                             target_size = 32 if fft_size == 128 else 128
                                             spectrogram = channel_processor._generate_spectrogram(
-                                                rx_signal, fft_size, 1e6, target_size
+                                                rx_signal, fft_size, 200e3, target_size,  # Changed to 200kHz (new_LWM default)
+                                                apply_enhancement=apply_spectrogram_enhancement
                                             )
                                             
                                             spectrograms.append(spectrogram)
