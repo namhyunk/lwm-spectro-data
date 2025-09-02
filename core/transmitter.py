@@ -55,6 +55,18 @@ class GnuRadioTransmitter:
         }
         
         self.transmitter_index = self.modulation_map.get(modulation, 1)  # Default to QPSK
+        # Bits per symbol mapping for repacking bits into symbol indices
+        self.bits_per_symbol_map = {
+            "BPSK": 1,
+            "QPSK": 2,
+            "8PSK": 3,
+            "QAM16": 4,
+            "16QAM": 4,
+            "QAM64": 6,
+            "64QAM": 6,
+            "QAM256": 8,
+        }
+        self.bits_per_symbol = self.bits_per_symbol_map.get(modulation, 2)
         logger.info(f"GNU Radio transmitter initialized: {modulation} -> discrete[{self.transmitter_index}]")
     
     def generate_signal_from_bits(self, coded_bits, target_length):
@@ -174,8 +186,8 @@ class GnuRadioTransmitter:
             # Source from packed bytes
             src = blocks.vector_source_b(packed_bytes.tolist(), False)
             
-            # Unpack to get individual bits
-            unpacker = blocks.packed_to_unpacked_bb(1, gr.GR_MSB_FIRST)
+            # Unpack to get individual bits (LSB first to match packing)
+            unpacker = blocks.packed_to_unpacked_bb(1, gr.GR_LSB_FIRST)
             
             # Get transmitter
             discrete_transmitters = transmitters.transmitters["discrete"]
@@ -263,8 +275,8 @@ class GnuRadioTransmitter:
             # 4. Sink to collect output
             snk = blocks.vector_sink_c()
             
-            # 5. Connect the pipeline: bytes → unpacker → transmitter → sink
-            tb.connect(src, unpacker, mod, snk)
+            # 5. Connect the pipeline: bytes → unpacker(1-bit) → repacker(k-bit) → transmitter → sink
+            tb.connect(src, unpacker, repacker, mod, snk)
             tb.run()
             
             # Get output
