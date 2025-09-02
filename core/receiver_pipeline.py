@@ -55,7 +55,7 @@ class ChannelProcessor:
         cache_file = os.path.join(self.cache_dir, f"{city_name}_3p5_samples.pkl")
         
         if not os.path.exists(cache_file):
-            raise FileNotFoundError(f"Channel data not found for city: {city_name}")
+                raise FileNotFoundError(f"Channel data not found for city: {city_name}")
         
         logger.info(f"📂 Loading channel data: {os.path.basename(cache_file)}")
         
@@ -68,7 +68,7 @@ class ChannelProcessor:
         return samples
     
     def apply_neoradium_channel_with_cache(self, tx_signal: np.ndarray, channel_sample: Any,
-                                          standard: str, doppler_profile: str, snr_db: float) -> np.ndarray:
+                                          standard: str, doppler_profile: str, snr_db: float, noise_seed: int = None) -> np.ndarray:
         """Apply Neoradium TDL channel using DeepMIMO cache data (no fallback)"""
         
         # Use ls_data's own neoradium integration
@@ -97,6 +97,10 @@ class ChannelProcessor:
         if tdl_channel is None:
             raise RuntimeError(f"Neoradium TDL channel creation failed for {standard} {doppler_profile}")
         
+        # Set noise seed for consistent noise generation
+        if noise_seed is not None:
+            np.random.seed(noise_seed)
+        
         rx_signal = apply_neoradium_correctly(tdl_channel, tx_signal, snr_db)
         
         return rx_signal
@@ -105,7 +109,7 @@ class ChannelProcessor:
                             sample_rate: float, target_size: int = 128) -> np.ndarray:
         """Generate spectrogram (32x32 or 128x128)"""
         
-        # STFT calculation (win64_ovlp16 settings)
+        # STFT calculation (use full signal length for better MCS characteristics)
         nperseg = 64
         noverlap = 16
         hop_length = nperseg - noverlap  # 48
@@ -156,7 +160,7 @@ class ChannelProcessor:
 
         
         return spectrogram_db
-
+    
 def create_multi_city_dataset():
     """Generate multi-city wireless dataset using new_LWM proven approach"""
     
@@ -302,9 +306,10 @@ def create_multi_city_dataset():
                                             else:
                                                 signal_with_margin = np.tile(tx_signal, (total_needed // len(tx_signal)) + 1)[:total_needed]
                                             
-                                            # Apply Neoradium TDL channel
+                                            # Apply Neoradium TDL channel with consistent noise seed
+                                            noise_seed = hash((scenario_name, assigned_standard, config.mcs_name, snr_db, doppler_profile, sample_idx)) % (2**32)
                                             rx_signal_with_margin = channel_processor.apply_neoradium_channel_with_cache(
-                                                signal_with_margin, channel_sample, assigned_standard, doppler_profile, snr_db
+                                                signal_with_margin, channel_sample, assigned_standard, doppler_profile, snr_db, noise_seed
                                             )
                                             
                                             # Remove margin and use stabilized signal
@@ -323,7 +328,7 @@ def create_multi_city_dataset():
                                             
                                             if (sample_idx + 1) % 100 == 0:
                                                 logger.info(f"            📈 {config.mcs_name} {snr_db}dB {doppler_profile}: {sample_idx + 1}/{num_samples}")
-                                        
+                        
                                         except Exception as e:
                                             logger.error(f"Error processing sample {sample_idx}: {e}")
                                             raise RuntimeError(f"Channel processing failed: {e}")
@@ -468,3 +473,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+    

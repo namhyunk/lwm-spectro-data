@@ -102,8 +102,8 @@ def generate_tx_spectrograms_current_pipeline():
                         tx_segment,
                         fs=1e6,
                         window='hann',
-                        nperseg=16,  # new_LWM 32x32 configuration
-                        noverlap=12,  # new_LWM 32x32 configuration
+                        nperseg=64,  # Match RX for consistent analysis
+                        noverlap=16,  # Match RX for consistent analysis
                         nfft=128,
                         return_onesided=False
                     )

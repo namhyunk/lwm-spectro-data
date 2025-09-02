@@ -179,9 +179,9 @@ class SignalGenerator:
             raise ValueError(f"No MCS config found for {modulation} with rate {code_rate}")
         
         # Calculate bits needed with margin for channel coding
-        margin_factor = 1.5  # Reduced margin
+        # Use much longer sequence for better signal diversity (reduce overlap)
         final_samples_needed = target_length
-        sequence_length = int(final_samples_needed * margin_factor)
+        sequence_length = max(int(final_samples_needed * 1.5), 5000000)  # At least 5M samples
         
         # Extract PRBS bits (minimal for fast testing)
         bits_per_iq = mcs_config["bits_per_symbol"]
