@@ -282,8 +282,8 @@ class SignalGenerator:
         if max_start <= 0:
             raise ValueError("Sequence too short for requested vector length")
         
-        # Set seed for reproducibility
-        np.random.seed(self.seed + hash(mcs_name) % 1000)
+        # Set seed for reproducibility (same for all MCS to avoid artificial differences)
+        np.random.seed(self.seed)
         
         # Generate random start points
         logger.info(f"   Extracting {num_signals} signals from sequence...")

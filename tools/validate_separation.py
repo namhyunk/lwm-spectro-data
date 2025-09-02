@@ -19,14 +19,17 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-def load_latest_spectrograms(snr_db=20, speed='static', min_timestamp='2025-09-01_18-00'):
-    """Load latest spectrograms from pipeline output"""
+def load_latest_spectrograms(snr_db=20, speed='static', size='32x32'):
+    """Load latest received spectrograms from pipeline output"""
     
-    print(f"📁 Loading latest spectrograms: SNR={snr_db}dB, {speed}")
-    print(f"   Minimum timestamp: {min_timestamp}")
+    print(f"📁 Loading received spectrograms: SNR={snr_db}dB, {speed}, {size}")
     
-    # Find files matching criteria and newer than timestamp
-    pattern = f'spectrograms/**/SNR{snr_db}dB/{speed}/**/*1056samples*.pkl'
+    # Determine pattern based on size
+    if size == '32x32':
+        pattern = f'spectrograms/**/SNR{snr_db}dB/{speed}/**/*1552samples*128FFT*.pkl'
+    else:  # 128x128
+        pattern = f'spectrograms/**/SNR{snr_db}dB/{speed}/**/*6160samples*512FFT*.pkl'
+    
     all_files = glob.glob(pattern, recursive=True)
     
     # Filter by timestamp
@@ -436,6 +439,140 @@ def main():
     
     return 0
 
+def analyze_received_spectrograms():
+    """Analyze received spectrograms from city_1_losangeles SNR 20dB static"""
+    print("🔬 Received Spectrograms MCS Separation Analysis")
+    print("=" * 50)
+    
+    # Load 32x32 received spectrograms for SNR 20dB static
+    pattern = 'spectrograms/city_1_losangeles/**/SNR20dB/static/**/*1552samples*128FFT*.pkl'
+    files = glob.glob(pattern, recursive=True)
+    print(f'📁 Found {len(files)} received spectrogram files')
+    
+    if len(files) == 0:
+        print("❌ No received spectrogram files found!")
+        print("   Make sure receiver pipeline has been run and generated data")
+        return
+    
+    mcs_data = {}
+    total_loaded = 0
+    
+    for file_path in files:
+        try:
+            with open(file_path, 'rb') as f:
+                data = pickle.load(f)
+            
+            if 'spectrograms' in data and 'configuration' in data:
+                spec = data['spectrograms']
+                config = data['configuration']
+                
+                # Extract MCS name in fraction format
+                modulation = config['modulation']
+                code_rate = config['code_rate']
+                
+                # Convert to fraction format (e.g., "QPSK 1/2")
+                if code_rate == 1/3:
+                    rate_str = "1/3"
+                elif code_rate == 1/2:
+                    rate_str = "1/2"
+                elif code_rate == 2/3:
+                    rate_str = "2/3"
+                elif code_rate == 3/4:
+                    rate_str = "3/4"
+                elif code_rate == 5/6:
+                    rate_str = "5/6"
+                else:
+                    rate_str = f"{code_rate:.3f}"
+                
+                mcs_name = f"{modulation} {rate_str}"
+                
+                if mcs_name not in mcs_data:
+                    mcs_data[mcs_name] = []
+                
+                # Add all spectrograms from this file
+                for i in range(len(spec)):
+                    mcs_data[mcs_name].append(spec[i])
+                    total_loaded += 1
+                
+                print(f'   ✅ {mcs_name}: {len(spec)} spectrograms from {Path(file_path).name}')
+            
+        except Exception as e:
+            print(f'   ❌ Error loading {file_path}: {e}')
+    
+    if not mcs_data:
+        print("❌ No valid spectrogram data loaded!")
+        return
+    
+    print(f'\n📊 Loaded Data Summary:')
+    print(f'   Total spectrograms: {total_loaded}')
+    print(f'   MCS classes: {len(mcs_data)}')
+    for mcs_name, spectrograms in mcs_data.items():
+        print(f'   {mcs_name}: {len(spectrograms)} samples')
+    
+    # Perform t-SNE analysis
+    print(f'\n🔬 Performing t-SNE MCS Separation Analysis...')
+    
+    # Prepare data for t-SNE
+    all_spectrograms = []
+    all_labels = []
+    
+    for mcs_name, spectrograms in mcs_data.items():
+        for spec in spectrograms:
+            all_spectrograms.append(spec.flatten())
+            all_labels.append(mcs_name)
+    
+    X = np.array(all_spectrograms)
+    labels = np.array(all_labels)
+    
+    print(f'   Data shape: {X.shape}')
+    print(f'   Labels: {len(set(labels))} unique classes')
+    
+    # Standardize data
+    scaler = StandardScaler()
+    X_scaled = scaler.fit_transform(X)
+    
+    # t-SNE analysis
+    tsne = TSNE(n_components=2, random_state=42, perplexity=min(30, len(X)//4))
+    X_tsne = tsne.fit_transform(X_scaled)
+    
+    # Plot results
+    plt.figure(figsize=(15, 10))
+    unique_labels = sorted(list(set(labels)))
+    colors = plt.cm.tab10(np.linspace(0, 1, len(unique_labels)))
+    
+    for i, label in enumerate(unique_labels):
+        mask = labels == label
+        plt.scatter(X_tsne[mask, 0], X_tsne[mask, 1], 
+                   c=[colors[i]], label=label, alpha=0.7, s=50)
+    
+    plt.title('t-SNE: Received Spectrograms MCS Separation\\n(SNR 20dB, Static, After Channel Effects)')
+    plt.xlabel('t-SNE Component 1')
+    plt.ylabel('t-SNE Component 2')
+    plt.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+    plt.grid(True, alpha=0.3)
+    plt.tight_layout()
+    plt.savefig('received_spectrograms_mcs_separation.png', dpi=300, bbox_inches='tight')
+    plt.show()
+    
+    # Calculate separation metrics
+    metrics = calculate_separation_metrics(X_tsne, labels)
+    
+    print(f'\n🎯 Received Spectrograms Separation Results:')
+    print(f'   Separation Ratio: {metrics["separation_ratio"]:.3f}')
+    print(f'   Inter-class Distance: {metrics["inter_class_distance"]:.3f}')
+    print(f'   Intra-class Distance: {metrics["intra_class_distance"]:.3f}')
+    
+    separation_ratio = metrics["separation_ratio"]
+    
+    if separation_ratio > 2.0:
+        print('   ✅ Excellent separation after channel effects!')
+    elif separation_ratio > 1.5:
+        print('   ✅ Good separation maintained through channels')
+    else:
+        print('   ⚠️ Channel effects degraded MCS separation')
+    
+    return separation_ratio
+
 def analyze_128x128_data():
     """Analyze 128x128 high resolution spectrograms"""
     print("🔬 128x128 High Resolution MCS Analysis")
@@ -648,7 +785,9 @@ def analyze_latest_data():
 if __name__ == "__main__":
     import sys
     if len(sys.argv) > 1:
-        if sys.argv[1] == "latest":
+        if sys.argv[1] == "received":
+            analyze_received_spectrograms()
+        elif sys.argv[1] == "latest":
             analyze_latest_data()
         elif sys.argv[1] == "128x128":
             analyze_128x128_data()
@@ -656,6 +795,7 @@ if __name__ == "__main__":
             analyze_25overlap_data()
         elif sys.argv[1] == "--help" or sys.argv[1] == "-h":
             print("Usage:")
+            print("  python validate_separation.py received    # Analyze received spectrograms (recommended)")
             print("  python validate_separation.py 25overlap   # Analyze 25% overlap data")
             print("  python validate_separation.py 128x128     # Analyze 128x128 data") 
             print("  python validate_separation.py latest      # Analyze latest data")
@@ -668,6 +808,7 @@ if __name__ == "__main__":
         print("🔬 MCS Separation Analysis Tool")
         print("=" * 35)
         print("Available analysis options:")
+        print("  python validate_separation.py received    # 🎯 Received spectrograms analysis (recommended)")
         print("  python validate_separation.py 25overlap   # 25% window overlap analysis")
         print("  python validate_separation.py 128x128     # High resolution analysis")
         print("  python validate_separation.py latest      # Latest data analysis")

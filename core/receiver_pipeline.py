@@ -280,6 +280,11 @@ def create_multi_city_dataset():
                                     
                                     # Use all 1000 signals with channel diversity
                                     num_samples = len(signals)  # 1000 signals
+                                    
+                                    # Set seed for consistent channel selection per scenario only
+                                    channel_seed = hash(scenario_name) % (2**32)
+                                    random.seed(channel_seed)
+                                    
                                     selected_channels = random.sample(channel_samples, min(num_samples, len(channel_samples)))
                                     
                                     for sample_idx in range(num_samples):  # Process all 1000 samples
