@@ -3,7 +3,7 @@ import time, math
 from scipy.signal import get_window
 from gnuradio import gr, blocks, digital, analog, filter
 from gnuradio.filter import firdes
-import mapper
+from . import mapper
 sps = 8
 ebw = 0.35
 

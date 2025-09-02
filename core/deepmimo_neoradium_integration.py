@@ -184,11 +184,23 @@ class DeepMIMOChannelExtractor:
             return self.datasets[scenario_name]
         
         # If we already have cached samples, don't reload the full scenario
-        samples_cache_file = os.path.join(self.cache_dir, f"{scenario_name}_samples.pkl")
-        if os.path.exists(samples_cache_file):
-            logger.info(f"📁 Samples already cached, skipping full scenario reload")
-            # Return a dummy object - we won't use the dataset anyway
-            return None
+        # Check for multiple possible cache file patterns
+        cache_patterns = [
+            f"{scenario_name}_samples.pkl",
+            f"{scenario_name}_3p5_samples.pkl", 
+            f"{scenario_name}_{int(frequency_hz)}_samples.pkl"
+        ]
+        
+        samples_cache_file = None
+        for pattern in cache_patterns:
+            candidate_file = os.path.join(self.cache_dir, pattern)
+            if os.path.exists(candidate_file) and os.path.getsize(candidate_file) > 0:
+                samples_cache_file = candidate_file
+                logger.info(f"📁 Valid samples cache found: {pattern}, skipping DeepMIMO loading entirely")
+                return None
+            elif os.path.exists(candidate_file):
+                logger.warning(f"⚠️ Found empty cache file: {pattern}, removing it")
+                os.remove(candidate_file)
         
         logger.info(f"🔄 Loading and computing DeepMIMO scenario: {scenario_name}")
         logger.warning(f"⚠️ This will process {scenario_name} with ~130k UE positions - will take time!")
@@ -238,7 +250,7 @@ class DeepMIMOChannelExtractor:
         selected100_file_legacy = os.path.join(self.cache_dir, f"{scenario_name}_{int(frequency_hz)}_selected100.pkl")
 
         for selected100_file in [p for p in [selected100_file_scenario, selected100_file_std, selected100_file_legacy] if p]:
-            if os.path.exists(selected100_file):
+            if os.path.exists(selected100_file) and os.path.getsize(selected100_file) > 0:
                 logger.debug(f"📁 Loading selected-100 cache: {selected100_file}")
                 try:
                     with open(selected100_file, 'rb') as f:
@@ -258,12 +270,24 @@ class DeepMIMOChannelExtractor:
                     else:
                         return selected_samples
                 except Exception as e:
-                    logger.warning(f"Failed to load selected-100 cache, falling back to standard sampling: {e}")
+                    raise RuntimeError(f"Failed to load selected-100 cache: {e}. Cache may be corrupted.")
         
-        # Check if we have pre-extracted samples cached
-        samples_cache_file = os.path.join(self.cache_dir, f"{scenario_name}_samples.pkl")
-        if os.path.exists(samples_cache_file):
-            logger.debug(f"📁 Loading pre-extracted samples from cache")
+        # Check if we have pre-extracted samples cached - try multiple patterns
+        cache_patterns = [
+            f"{scenario_name}_samples.pkl",
+            f"{scenario_name}_3p5_samples.pkl",
+            f"{scenario_name}_{int(frequency_hz)}_samples.pkl"
+        ]
+        
+        samples_cache_file = None
+        for pattern in cache_patterns:
+            candidate_file = os.path.join(self.cache_dir, pattern)
+            if os.path.exists(candidate_file) and os.path.getsize(candidate_file) > 0:
+                samples_cache_file = candidate_file
+                logger.debug(f"📁 Loading pre-extracted samples from cache: {pattern}")
+                break
+                
+        if samples_cache_file:
             try:
                 with open(samples_cache_file, 'rb') as f:
                     all_samples = pickle.load(f)
@@ -581,18 +605,7 @@ class ChannelGenerator:
                 sample = samples[effective_index]
                 logger.debug(f"Using cached DeepMIMO sample {effective_index} (from {sample_index}): {len(sample.path_delays)} paths")
             else:
-                # Create a dummy sample as fallback
-                sample = ChannelSample(
-                    position=(0.0, 0.0, 0.0),
-                    path_delays=np.array([0.0, 30e-9, 150e-9]),  # seconds
-                    path_powers=np.array([0.0, -3.0, -10.0]),  # dB
-                    aoa_phi=np.array([0.0, 45.0, -30.0]),  # degrees
-                    aoa_theta=np.array([90.0, 85.0, 95.0]),  # degrees
-                    aod_phi=np.array([0.0, -45.0, 30.0]),  # degrees
-                    aod_theta=np.array([90.0, 85.0, 95.0]),  # degrees
-                    phases=np.array([0.0, np.pi/4, np.pi/2])  # radians
-                )
-                logger.warning(f"Using dummy sample for index {sample_index}")
+                raise RuntimeError(f"No cached samples available for scenario {scenario_name}. Please ensure DeepMIMO cache is properly generated.")
             
             # Create TDL channel directly (simplified - CDL removed)
             channel = self._create_tdl_channel(
@@ -983,3 +996,94 @@ class ChannelSystem:
                 result[idx] = dummy_sample
         
         return result
+
+
+def apply_neoradium_correctly(channel, signal, snr_db=10.0):
+    """
+    Apply NeoRadium channel using applyToSignal with robust input validation
+    
+    Args:
+        channel: NeoRadium channel object
+        signal: Input signal (numpy array)
+        snr_db: SNR in dB (not used - channel includes noise)
+        
+    Returns:
+        Channel-applied signal
+        
+    Raises:
+        RuntimeError: If input validation fails or applyToSignal fails
+    """
+    try:
+        if not NEORADIUM_AVAILABLE:
+            raise RuntimeError("NeoRadium not available")
+            
+        from neoradium import Waveform
+        
+        # 🔧 Step 1: Robust input validation
+        if hasattr(signal, 'astype'):
+            signal_array = signal.astype(np.complex64)
+        else:
+            signal_array = np.array(signal, dtype=np.complex64)
+        
+        # Validate signal properties
+        if signal_array.size == 0:
+            raise RuntimeError("Signal is empty")
+        
+        if signal_array.size > 10_000_000:  # 10M samples limit
+            raise RuntimeError(f"Signal too large: {signal_array.size} samples")
+        
+        if not np.all(np.isfinite(signal_array)):
+            raise RuntimeError("Signal contains NaN or infinite values")
+        
+        # Convert to 2D MIMO format
+        if signal_array.ndim == 1:
+            signal_array = signal_array.reshape(1, -1)
+        
+        logger.debug("Input validation passed: signal shape={}".format(signal_array.shape))
+        
+        # 🔧 Step 2: Safe applyToSignal
+        try:
+            tx_waveform = Waveform(
+                waveform=signal_array,
+                noiseVar=0
+            )
+            
+            # Apply channel using official NeoRadium method
+            rx_waveform = channel.applyToSignal(tx_waveform)
+            
+            # Extract and validate result
+            rx_signal = rx_waveform.waveform
+            
+            if rx_signal is None:
+                raise RuntimeError("applyToSignal returned None")
+            
+            # Convert to 1D for SISO case
+            if rx_signal.shape[0] == 1:
+                rx_signal = rx_signal[0]
+            
+            # Final output validation
+            rx_signal = np.array(rx_signal, dtype=np.complex64)
+            
+            if rx_signal.size == 0:
+                raise RuntimeError("applyToSignal returned empty signal")
+                
+            if not np.all(np.isfinite(rx_signal)):
+                raise RuntimeError("applyToSignal returned NaN/infinite values")
+            
+            logger.debug("✅ applyToSignal successful: {} -> {}".format(signal_array.shape, rx_signal.shape))
+            return rx_signal
+            
+        except Exception as apply_error:
+            raise RuntimeError(f"applyToSignal failed: {apply_error}")
+        
+    except ImportError as e:
+        logger.error(f"❌ NeoRadium not available: {e}")
+        raise RuntimeError("NeoRadium module not available")
+        
+    except RuntimeError:
+        # Re-raise RuntimeError as-is
+        raise
+        
+    except Exception as e:
+        logger.error(f"❌ Unexpected error in channel application: {e}")
+        raise RuntimeError(f"Unexpected channel application error: {e}")

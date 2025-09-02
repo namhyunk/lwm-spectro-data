@@ -120,3 +120,4 @@ logging:
     log_interval: 100             # Log every 100 samples
     save_intermediate: true       # Save intermediate results
     checkpoint_interval: 5000     # Checkpoint every 5000 samples
+

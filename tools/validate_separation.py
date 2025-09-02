@@ -13,8 +13,74 @@ from scipy.spatial.distance import pdist, squareform
 import logging
 from typing import List, Dict, Tuple, Optional
 import argparse
+import pickle
+import glob
+from pathlib import Path
 
 logger = logging.getLogger(__name__)
+
+def load_latest_spectrograms(snr_db=20, speed='static', min_timestamp='2025-09-01_18-00'):
+    """Load latest spectrograms from pipeline output"""
+    
+    print(f"📁 Loading latest spectrograms: SNR={snr_db}dB, {speed}")
+    print(f"   Minimum timestamp: {min_timestamp}")
+    
+    # Find files matching criteria and newer than timestamp
+    pattern = f'spectrograms/**/SNR{snr_db}dB/{speed}/**/*1056samples*.pkl'
+    all_files = glob.glob(pattern, recursive=True)
+    
+    # Filter by timestamp
+    recent_files = []
+    for file_path in all_files:
+        if min_timestamp in file_path:
+            recent_files.append(file_path)
+    
+    print(f"   Found {len(recent_files)} recent files")
+    
+    mcs_data = {}
+    
+    for file_path in recent_files:
+        try:
+            with open(file_path, 'rb') as f:
+                data = pickle.load(f)
+            
+            if 'spectrograms' in data:
+                spec_array = data['spectrograms']
+                config = data.get('configuration', {})
+                
+                # Extract MCS info
+                modulation = config.get('modulation', 'Unknown')
+                code_rate = config.get('code_rate', 0)
+                mcs_name = f"{modulation} Rate {code_rate:.3f}"
+                
+                # Only use 32x32 spectrograms
+                if spec_array.shape[1] == 32 and spec_array.shape[2] == 32:
+                    if mcs_name not in mcs_data:
+                        mcs_data[mcs_name] = []
+                    
+                    # Add all samples
+                    for i in range(spec_array.shape[0]):
+                        mcs_data[mcs_name].append(spec_array[i].flatten())
+                    
+                    print(f"   {mcs_name}: +{spec_array.shape[0]} samples")
+                
+        except Exception as e:
+            print(f"   Error loading {file_path}: {e}")
+    
+    # Prepare data
+    all_spectrograms = []
+    all_labels = []
+    mcs_names = sorted(mcs_data.keys())
+    
+    print(f"\n📊 Final dataset:")
+    for i, mcs_name in enumerate(mcs_names):
+        samples = mcs_data[mcs_name][:1000]  # Max 1000 per class
+        print(f"   {i}: {mcs_name} ({len(samples)} samples)")
+        
+        all_spectrograms.extend(samples)
+        all_labels.extend([mcs_name] * len(samples))
+    
+    return np.array(all_spectrograms), all_labels, mcs_names
 
 def validate_mcs_separation(spectrograms: np.ndarray, 
                           labels: List[str],
@@ -370,5 +436,241 @@ def main():
     
     return 0
 
+def analyze_128x128_data():
+    """Analyze 128x128 high resolution spectrograms"""
+    print("🔬 128x128 High Resolution MCS Analysis")
+    print("=" * 45)
+    
+    # SNR 20dB static 128x128 files
+    files = glob.glob('spectrograms/**/SNR20dB/static/**/spectrogram_4128samples_512FFT.pkl', recursive=True)
+    print(f'SNR 20dB static 128x128 files: {len(files)} files')
+
+    mcs_data = {}
+    for file_path in files:
+        try:
+            with open(file_path, 'rb') as f:
+                data = pickle.load(f)
+            
+            if 'spectrograms' in data and 'configuration' in data:
+                spec = data['spectrograms']
+                config = data['configuration']
+                
+                # Check 128x128 spectrograms
+                if spec.shape[1] == 128 and spec.shape[2] == 128:
+                    mcs_name = f"{config['modulation']} Rate {config['code_rate']:.3f}"
+                    
+                    if mcs_name not in mcs_data:
+                        mcs_data[mcs_name] = []
+                    
+                    # 모든 샘플 추가
+                    for i in range(spec.shape[0]):
+                        mcs_data[mcs_name].append(spec[i].flatten())
+                    
+                    print(f'  {mcs_name}: +{spec.shape[0]}개 (128x128)')
+                    
+        except Exception as e:
+            continue
+
+    if len(mcs_data) >= 3:
+        # t-SNE 실행
+        all_specs = []
+        all_labels = []
+        mcs_names = sorted(mcs_data.keys())
+        
+        min_samples = min(len(samples) for samples in mcs_data.values())
+        samples_per_class = min(min_samples, 1000)
+        
+        print(f'\n📋 128x128 t-SNE 데이터셋 (각 클래스별 {samples_per_class}개):')
+        for i, mcs in enumerate(mcs_names):
+            samples = mcs_data[mcs][:samples_per_class]
+            print(f'  {i}: {mcs} ({len(samples)}개)')
+            
+            all_specs.extend(samples)
+            all_labels.extend([i] * len(samples))
+        
+        print(f'\n🔬 128x128 t-SNE: {len(all_specs)}개 샘플, 16,384 features')
+        
+        # t-SNE
+        scaler = StandardScaler()
+        specs_scaled = scaler.fit_transform(np.array(all_specs))
+        
+        tsne = TSNE(n_components=2, perplexity=min(50, len(all_specs)//4), random_state=42, verbose=1)
+        tsne_results = tsne.fit_transform(specs_scaled)
+        
+        # Plot
+        plt.figure(figsize=(14, 10))
+        colors = plt.cm.Set1(np.linspace(0, 1, len(mcs_names)))
+        
+        for i, mcs in enumerate(mcs_names):
+            mask = np.array(all_labels) == i
+            if np.any(mask):
+                plt.scatter(tsne_results[mask, 0], tsne_results[mask, 1], 
+                           c=[colors[i]], label=mcs, alpha=0.7, s=15)
+        
+        plt.title('MCS Separation (128x128 High Resolution)\nSNR=20dB, Static, 16384 features', 
+                  fontsize=14, fontweight='bold')
+        plt.xlabel('t-SNE Component 1', fontsize=12)
+        plt.ylabel('t-SNE Component 2', fontsize=12)
+        plt.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
+        plt.grid(True, alpha=0.3)
+        plt.tight_layout()
+        plt.savefig('mcs_128x128_analysis.png', dpi=300, bbox_inches='tight')
+        print('📊 Saved: mcs_128x128_analysis.png')
+        
+        # QAM64 분리도 분석
+        qam64_indices = [i for i, mcs in enumerate(mcs_names) if 'QAM64' in mcs]
+        if len(qam64_indices) == 2:
+            idx1, idx2 = qam64_indices
+            mask1 = np.array(all_labels) == idx1
+            mask2 = np.array(all_labels) == idx2
+            
+            points1 = tsne_results[mask1]
+            points2 = tsne_results[mask2]
+            
+            center1 = np.mean(points1, axis=0)
+            center2 = np.mean(points2, axis=0)
+            
+            inter_dist = np.linalg.norm(center1 - center2)
+            intra1 = np.mean([np.linalg.norm(p - center1) for p in points1[:100]])
+            intra2 = np.mean([np.linalg.norm(p - center2) for p in points2[:100]])
+            avg_intra = (intra1 + intra2) / 2
+            
+            separation = inter_dist / avg_intra if avg_intra > 0 else 0
+            
+            print(f'\n🔍 QAM64 분리도 (128x128):')
+            print(f'  {mcs_names[idx1]} vs {mcs_names[idx2]}')
+            print(f'  분리 비율: {separation:.3f}')
+            
+            if separation > 1.5:
+                print('  ✅ QAM64 분리 양호')
+            else:
+                print('  ❌ QAM64 분리 불량 - 전역 고정 시작점 문제')
+        
+        plt.show()
+    else:
+        print(f'❌ 데이터 부족: {len(mcs_data)}개 클래스')
+
+def analyze_25overlap_data():
+    """Analyze 25% overlap data (win64_ovlp16)"""
+    print("🔬 25% Window Overlap MCS Analysis")
+    print("=" * 40)
+    
+    # 25% 겹침 파일들
+    files = glob.glob('spectrograms/**/win64_ovlp16/**/spectrogram_1552samples_128FFT.pkl', recursive=True)
+    print(f'25% 겹침 파일들: {len(files)}개')
+
+    mcs_data = {}
+    for file_path in files:
+        try:
+            with open(file_path, 'rb') as f:
+                data = pickle.load(f)
+            
+            if 'spectrograms' in data and 'configuration' in data:
+                spec = data['spectrograms']
+                config = data['configuration']
+                
+                if spec.shape[1] == 32 and spec.shape[2] == 32:
+                    mcs_name = f"{config['modulation']} Rate {config['code_rate']:.3f}"
+                    
+                    if mcs_name not in mcs_data:
+                        mcs_data[mcs_name] = []
+                    
+                    # 처음 500개 샘플 사용
+                    for i in range(min(500, spec.shape[0])):
+                        mcs_data[mcs_name].append(spec[i].flatten())
+                    
+        except Exception as e:
+            continue
+
+    if len(mcs_data) >= 3:
+        print(f'\n📊 25% 겹침 MCS 데이터:')
+        for mcs, samples in sorted(mcs_data.items()):
+            print(f'  {mcs}: {len(samples)}개')
+        
+        # t-SNE 실행
+        all_specs = []
+        all_labels = []
+        mcs_names = sorted(mcs_data.keys())
+        
+        for i, mcs in enumerate(mcs_names):
+            samples = mcs_data[mcs]
+            all_specs.extend(samples)
+            all_labels.extend([i] * len(samples))
+        
+        print(f'\n🔬 25% 겹침 t-SNE: {len(all_specs)}개 샘플')
+        
+        # Run t-SNE validation
+        results = validate_mcs_separation(
+            spectrograms=np.array(all_specs),
+            labels=[mcs_names[label] for label in all_labels],
+            save_plot="mcs_25overlap_validation.png",
+            perplexity=min(50, len(all_specs)//4)
+        )
+        
+        print(f'\n🎯 25% 겹침 분리도 결과:')
+        for metric, value in results.items():
+            print(f'  {metric}: {value:.3f}')
+        
+        # QAM64 특별 분석
+        qam64_indices = [i for i, mcs in enumerate(mcs_names) if 'QAM64' in mcs]
+        if len(qam64_indices) == 2:
+            print(f'\n🔍 QAM64 분리 분석:')
+            print(f'  클래스 1: {mcs_names[qam64_indices[0]]}')
+            print(f'  클래스 2: {mcs_names[qam64_indices[1]]}')
+            print('  → 25% 겹침으로 분리도 개선 여부 확인 완료')
+    else:
+        print(f'❌ 데이터 부족: {len(mcs_data)}개 클래스')
+
+def analyze_latest_data():
+    """Analyze latest pipeline data with t-SNE"""
+    print("🔬 Latest MCS Separation Analysis")
+    print("=" * 40)
+    
+    # Load latest data
+    spectrograms, labels, mcs_names = load_latest_spectrograms()
+    
+    if len(spectrograms) == 0:
+        print("❌ No recent spectrograms found")
+        return
+    
+    # Run t-SNE validation
+    results = validate_mcs_separation(
+        spectrograms=spectrograms,
+        labels=labels,
+        save_plot="latest_mcs_separation.png",
+        perplexity=50
+    )
+    
+    print(f"\n🎯 Results:")
+    for metric, value in results.items():
+        print(f"   {metric}: {value:.3f}")
+
 if __name__ == "__main__":
-    exit(main())
+    import sys
+    if len(sys.argv) > 1:
+        if sys.argv[1] == "latest":
+            analyze_latest_data()
+        elif sys.argv[1] == "128x128":
+            analyze_128x128_data()
+        elif sys.argv[1] == "25overlap":
+            analyze_25overlap_data()
+        elif sys.argv[1] == "--help" or sys.argv[1] == "-h":
+            print("Usage:")
+            print("  python validate_separation.py 25overlap   # Analyze 25% overlap data")
+            print("  python validate_separation.py 128x128     # Analyze 128x128 data") 
+            print("  python validate_separation.py latest      # Analyze latest data")
+            print("  python validate_separation.py [options]   # Original CLI mode")
+        else:
+            # Original argparse mode
+            exit(main())
+    else:
+        # Default: show available analysis options
+        print("🔬 MCS Separation Analysis Tool")
+        print("=" * 35)
+        print("Available analysis options:")
+        print("  python validate_separation.py 25overlap   # 25% window overlap analysis")
+        print("  python validate_separation.py 128x128     # High resolution analysis")
+        print("  python validate_separation.py latest      # Latest data analysis")
+        print()
+        print("Or use original CLI mode with --spectrograms and --labels arguments")
+

@@ -10,6 +10,7 @@ Key improvements over original:
 
 import numpy as np
 import logging
+import os
 from typing import List, Tuple, Dict, Optional
 from pathlib import Path
 import pickle
@@ -17,6 +18,7 @@ import pickle
 # Import actual working modules
 from .transmitter import GnuRadioTransmitter
 from .sionna_channel_coding import SionnaChannelCoding
+from .mcs_configs import MCSManager, get_standard_mcs_dict
 
 logger = logging.getLogger(__name__)
 
@@ -50,21 +52,41 @@ class SignalGenerator:
         # Load PRBS data
         self._load_prbs_data()
         
-        # MCS configurations
-        self.mcs_configs = {
-            'QPSK_1/2': {'modulation': 'QPSK', 'code_rate': 0.5, 'bits_per_symbol': 2},
-            'QPSK_1/3': {'modulation': 'QPSK', 'code_rate': 1/3, 'bits_per_symbol': 2},
-            'QPSK_3/4': {'modulation': 'QPSK', 'code_rate': 0.75, 'bits_per_symbol': 2},
-            'QAM16_1/2': {'modulation': 'QAM16', 'code_rate': 0.5, 'bits_per_symbol': 4},
-            'QAM16_3/4': {'modulation': 'QAM16', 'code_rate': 0.75, 'bits_per_symbol': 4},
-            'QAM64_2/3': {'modulation': 'QAM64', 'code_rate': 2/3, 'bits_per_symbol': 6},
-            'QAM64_3/4': {'modulation': 'QAM64', 'code_rate': 0.75, 'bits_per_symbol': 6},
-        }
+        # Initialize MCS Manager
+        self.mcs_manager = MCSManager()
+        
+        # Set default standard
+        self.current_standard = "LTE"  # Default to LTE
+        self.mcs_configs = get_standard_mcs_dict(self.current_standard)
         
         logger.info(f"🚀 Signal Generator initialized")
         logger.info(f"   Energy normalization: {self.energy_normalization}")
         logger.info(f"   Signal generation: 100% random start points (main_datagen style)")
+        logger.info(f"   Current standard: {self.current_standard}")
         logger.info(f"   Available MCS: {list(self.mcs_configs.keys())}")
+    
+    def set_standard(self, standard: str):
+        """Change the wireless standard and update MCS configurations"""
+        if standard not in ["WiFi", "LTE", "5G"]:
+            raise ValueError(f"Unknown standard: {standard}. Available: WiFi, LTE, 5G")
+        
+        self.current_standard = standard
+        self.mcs_configs = get_standard_mcs_dict(standard)
+        
+        logger.info(f"📡 Standard changed to: {standard}")
+        logger.info(f"   Available MCS: {list(self.mcs_configs.keys())}")
+    
+    def get_available_standards(self) -> List[str]:
+        """Get list of available wireless standards"""
+        return ["WiFi", "LTE", "5G"]
+    
+    def get_mcs_summary(self) -> Dict[str, int]:
+        """Get summary of MCS configurations by standard"""
+        summary = {}
+        for standard in self.get_available_standards():
+            configs = self.mcs_manager.get_mcs_configs(standard)
+            summary[standard] = len(configs)
+        return summary
     
     def _get_default_prbs_path(self) -> str:
         """Get default PRBS file path."""
@@ -135,10 +157,7 @@ class SignalGenerator:
         signals.extend(random_signals)
         labels.extend([mcs_name] * len(random_signals))
         
-        # Optional energy normalization
-        if self.energy_normalization:
-            logger.info("   Applying energy normalization")
-            signals = self._apply_energy_normalization(signals)
+        # Remove energy normalization (preserve original signal power)
         
         logger.info(f"✅ Generated {len(signals)} {mcs_name} signals")
         return signals, labels
@@ -174,18 +193,43 @@ class SignalGenerator:
         prbs_bytes = np.frombuffer(self.prbs_data[:bytes_needed], dtype=np.uint8)
         prbs_bits = np.unpackbits(prbs_bytes)
         
-        # Apply channel coding using Sionna
-        logger.info(f"   Starting Sionna channel coding...")
-        logger.info(f"   Input: {len(prbs_bits)} PRBS bits")
-        logger.info(f"   Standard: {standard}, Modulation: {modulation}, Rate: {code_rate}")
+        # Use channel coding cache
+        cache_key = (standard, modulation, code_rate)
+        cache_filename = f"{standard}_{modulation}_rate{float(code_rate):.3f}.pkl".replace("/", "_")
+        cache_filepath = os.path.join("./channel_coding_cache", cache_filename)
         
-        channel_coder = SionnaChannelCoding()
-        seed = hash((standard, modulation, str(code_rate))) % (2**32)
+        # Check cache
+        if os.path.exists(cache_filepath):
+            logger.info(f"💾 Loading channel coding from cache: {cache_filename}")
+            try:
+                with open(cache_filepath, 'rb') as f:
+                    coded_bits, actual_rate = pickle.load(f)
+                logger.info(f"   ✅ Loaded cached coding: {len(prbs_bits)} -> {len(coded_bits)} bits")
+            except Exception as e:
+                logger.warning(f"⚠️ Cache load failed, generating: {e}")
+                # Fall through to generation
+                coded_bits = None
+        else:
+            coded_bits = None
         
-        logger.info(f"   Applying {standard} channel coding (this may take a moment)...")
-        coded_bits, actual_rate = channel_coder.apply_channel_coding(
-            prbs_bits, standard, modulation, code_rate, seed
-        )
+        # Generate if not in cache
+        if coded_bits is None:
+            logger.info(f"🔐 Applying channel coding at rate {float(code_rate):.3f} to {len(prbs_bits)} bits...")
+            channel_coder = SionnaChannelCoding()
+            seed = hash((standard, modulation, str(code_rate))) % (2**32)
+            
+            coded_bits, actual_rate = channel_coder.apply_channel_coding(
+                prbs_bits, standard, modulation, code_rate, seed
+            )
+            
+            # Save to cache
+            try:
+                os.makedirs(os.path.dirname(cache_filepath), exist_ok=True)
+                with open(cache_filepath, 'wb') as f:
+                    pickle.dump((coded_bits, actual_rate), f)
+                logger.info(f"💾 Cached channel coding: {cache_filename}")
+            except Exception as e:
+                logger.warning(f"⚠️ Cache save failed: {e}")
         logger.info(f"   ✅ Channel coding completed: {len(prbs_bits)} -> {len(coded_bits)} bits")
         logger.info(f"   Actual code rate: {actual_rate:.3f}")
         
@@ -244,7 +288,14 @@ class SignalGenerator:
         # Generate random start points
         logger.info(f"   Extracting {num_signals} signals from sequence...")
         start_points = np.random.randint(0, max_start, num_signals)
-        logger.info(f"   Random start indices: [{start_points[0]}, {start_points[1]}, ..., {start_points[-1]}]")
+        
+        # Safe logging (based on array size)
+        if len(start_points) == 1:
+            logger.info(f"   Random start index: {start_points[0]}")
+        elif len(start_points) <= 3:
+            logger.info(f"   Random start indices: {start_points.tolist()}")
+        else:
+            logger.info(f"   Random start indices: [{start_points[0]}, {start_points[1]}, ..., {start_points[-1]}]")
         
         for i, start_idx in enumerate(start_points):
             if i % 20 == 0:  # Progress update every 20 signals
@@ -255,21 +306,7 @@ class SignalGenerator:
         logger.info(f"   ✅ Extracted {len(signals)} signals with random start points")
         return signals
     
-    def _apply_energy_normalization(self, signals: List[np.ndarray]) -> List[np.ndarray]:
-        """Apply energy normalization."""
-        
-        normalized_signals = []
-        
-        for signal in signals:
-            energy = np.sum(np.abs(signal))
-            if energy > 0:
-                normalized_signal = signal / energy
-            else:
-                normalized_signal = signal
-            normalized_signals.append(normalized_signal)
-        
-        logger.info(f"   Applied energy normalization to {len(signals)} signals")
-        return normalized_signals
+
     
     def validate_mcs_separation(self, signals_dict: Dict[str, List[np.ndarray]]) -> Dict[str, float]:
         """

@@ -11,8 +11,8 @@ import time
 
 # Import existing modules (with error handling)
 try:
-    import mapper
-    import transmitters
+    from . import mapper
+    from . import transmitters
     from gnuradio import gr, blocks, channels
     GNU_RADIO_AVAILABLE = True
 except ImportError:
@@ -20,14 +20,14 @@ except ImportError:
 
 # Import Sionna-based channel coding
 try:
-    from sionna_channel_coding import SionnaChannelCoding, MCS_TABLE
+    from .sionna_channel_coding import SionnaChannelCoding, MCS_TABLE
     SIONNA_FEC_AVAILABLE = True
 except ImportError:
     SIONNA_FEC_AVAILABLE = False
 
 # Enhanced DeepMIMO + NeoRadium integration
 try:
-    from deepmimo_neoradium_integration import get_enhanced_channel_info, ENHANCED_CHANNEL_AVAILABLE
+    from .deepmimo_neoradium_integration import get_enhanced_channel_info, ENHANCED_CHANNEL_AVAILABLE
     ENHANCED_CHANNEL_AVAILABLE = get_enhanced_channel_info()['enhanced_mode_available']
 except ImportError:
     ENHANCED_CHANNEL_AVAILABLE = False
@@ -56,100 +56,6 @@ class GnuRadioTransmitter:
         
         self.transmitter_index = self.modulation_map.get(modulation, 1)  # Default to QPSK
         logger.info(f"GNU Radio transmitter initialized: {modulation} -> discrete[{self.transmitter_index}]")
-    
-    def _generate_signal_fallback(self, coded_bits, target_length):
-        """Improved signal generation with proper QPSK mapping and RRC filtering"""
-        
-        from scipy import signal as sp_signal
-        
-        # Convert bits to numpy array if needed
-        if hasattr(coded_bits, 'numpy'):
-            coded_bits = coded_bits.numpy()
-        coded_bits = np.array(coded_bits, dtype=int)
-        
-        bits_per_symbol = {'BPSK': 1, 'QPSK': 2, '8PSK': 3, '16QAM': 4, '64QAM': 6, 'QAM256': 8}
-        samples_per_symbol = 8
-        
-        bps = bits_per_symbol.get(self.modulation, 2)
-        
-        # Generate symbols with proper constellation mapping
-        symbols = []
-        for i in range(0, len(coded_bits)-bps+1, bps):
-            bits = coded_bits[i:i+bps]
-            
-            if self.modulation == 'BPSK':
-                symbols.append(-1 if bits[0] == 0 else 1)
-            elif self.modulation == 'QPSK':
-                # Use GNU Radio compatible mapping [0,1,3,2] -> constellation
-                constellation = np.array([1+1j, -1+1j, -1-1j, 1-1j], dtype=np.complex64) / np.sqrt(2)
-                
-                bit_pair = (bits[0], bits[1])
-                if bit_pair == (0, 0):
-                    symbol_idx = 0  # constellation[0]
-                elif bit_pair == (0, 1):
-                    symbol_idx = 1  # constellation[1]
-                elif bit_pair == (1, 0):
-                    symbol_idx = 3  # constellation[3]
-                elif bit_pair == (1, 1):
-                    symbol_idx = 2  # constellation[2]
-                
-                symbols.append(constellation[symbol_idx])
-            else:
-                # Default to QPSK
-                constellation = np.array([1+1j, -1+1j, -1-1j, 1-1j], dtype=np.complex64) / np.sqrt(2)
-                bit_pair = (bits[0], bits[1])
-                if bit_pair == (0, 0):
-                    symbol_idx = 0
-                elif bit_pair == (0, 1):
-                    symbol_idx = 1
-                elif bit_pair == (1, 0):
-                    symbol_idx = 3
-                elif bit_pair == (1, 1):
-                    symbol_idx = 2
-                else:
-                    symbol_idx = 0
-                symbols.append(constellation[symbol_idx])
-        
-        symbols = np.array(symbols, dtype=np.complex64)
-        
-        # Upsample by inserting zeros
-        upsampled = np.zeros(len(symbols) * samples_per_symbol, dtype=np.complex64)
-        upsampled[::samples_per_symbol] = symbols
-        
-        # Generate RRC filter
-        alpha = 0.35  # Roll-off factor
-        num_taps = 101
-        t = np.arange(-num_taps//2, num_taps//2 + 1) / samples_per_symbol
-        
-        # RRC filter coefficients
-        rrc_coeffs = []
-        for time in t:
-            if time == 0:
-                rrc_coeffs.append(1.0 - alpha + (4*alpha/np.pi))
-            elif abs(time) == 1/(4*alpha):
-                rrc_coeffs.append((alpha/np.sqrt(2)) * ((1 + 2/np.pi) * np.sin(np.pi/(4*alpha)) + (1 - 2/np.pi) * np.cos(np.pi/(4*alpha))))
-            else:
-                numerator = np.sin(np.pi*time*(1-alpha)) + 4*alpha*time*np.cos(np.pi*time*(1+alpha))
-                denominator = np.pi*time*(1 - (4*alpha*time)**2)
-                rrc_coeffs.append(numerator / denominator)
-        
-        rrc_coeffs = np.array(rrc_coeffs)
-        
-        # Apply RRC filter
-        filtered_signal = sp_signal.lfilter(rrc_coeffs, 1.0, upsampled)
-        
-        # Normalize power
-        current_power = np.mean(np.abs(filtered_signal)**2)
-        if current_power > 0:
-            filtered_signal = filtered_signal / np.sqrt(current_power)
-        
-        # Pad or trim to target length
-        if len(filtered_signal) < target_length:
-            padded = np.zeros(target_length, dtype=np.complex64)
-            padded[:len(filtered_signal)] = filtered_signal
-            return padded
-        else:
-            return filtered_signal[:target_length]
     
     def generate_signal_from_bits(self, coded_bits, target_length):
         """Generate I/Q signal from coded bits using correct RadioML method: bits → bytes → unpacker → transmitter"""
@@ -223,22 +129,19 @@ class GnuRadioTransmitter:
             
             # Verify we got actual signal (not all zeros)
             if np.all(raw_output == 0):
-                logger.warning("⚠️ Output signal is all zeros, something went wrong")
-                return self._generate_signal_fallback(coded_bits, target_length)
+                raise RuntimeError("GNU Radio generated all-zero signal - check transmitter configuration")
             
             # Adjust to target length
             if len(raw_output) >= target_length:
                 return raw_output[:target_length]
             else:
-                # Pad with zeros if needed
-                output = np.zeros(target_length, dtype=np.complex64)
-                output[:len(raw_output)] = raw_output
-                return output
+                # Repeat signal to reach target length (instead of padding with zeros)
+                repeat_factor = (target_length // len(raw_output)) + 1
+                repeated_output = np.tile(raw_output, repeat_factor)
+                return repeated_output[:target_length]
                 
         except Exception as e:
-            logger.error(f"CORRECT RadioML pipeline failed: {e}")
-            logger.info("Falling back to improved method...")
-            return self._generate_signal_fallback(coded_bits, target_length)
+            raise RuntimeError(f"GNU Radio CORRECT RadioML pipeline failed: {e}. Check GNU Radio installation.")
     
     def _generate_with_coded_bits_properly(self, coded_bits, target_length):
         """Alternative method: Convert coded bits to proper format for GNU Radio"""
@@ -381,7 +284,7 @@ class GnuRadioTransmitter:
                     for bit_pos in range(8):
                         bit = (byte_val >> bit_pos) & 1
                         bits.append(bit)
-                return self._generate_signal_fallback(bits, target_length)
+                raise RuntimeError("GNU Radio signal generation failed - all zeros output")
             
             # Adjust to target length
             if len(raw_output) >= target_length:
@@ -401,7 +304,7 @@ class GnuRadioTransmitter:
                 for bit_pos in range(8):
                     bit = (byte_val >> bit_pos) & 1
                     bits.append(bit)
-            return self._generate_signal_fallback(bits, target_length)
+            raise RuntimeError("GNU Radio EXACT pipeline failed - check configuration")
 
 
 class Transmitter:
@@ -417,126 +320,6 @@ class Transmitter:
             raise ValueError(f"Unsupported standard: {standard}")
         if modulation not in ["BPSK", "QPSK", "8PSK", "16QAM", "64QAM"]:
             raise ValueError(f"Unsupported modulation: {modulation}")
-    
-    def _generate_signal_fallback(self, coded_bits, target_length):
-        """Improved signal generation with proper QPSK mapping and RRC filtering"""
-        
-        from scipy import signal as sp_signal
-        
-        # Convert bits to numpy array if needed
-        if hasattr(coded_bits, 'numpy'):
-            coded_bits = coded_bits.numpy()
-        coded_bits = np.array(coded_bits, dtype=int)
-        
-        bits_per_symbol = {'BPSK': 1, 'QPSK': 2, '8PSK': 3, '16QAM': 4, '64QAM': 6, 'QAM256': 8}
-        samples_per_symbol = 8
-        
-        bps = bits_per_symbol.get(self.modulation, 2)
-        
-        # Generate symbols with proper constellation mapping
-        symbols = []
-        for i in range(0, len(coded_bits)-bps+1, bps):
-            bits = coded_bits[i:i+bps]
-            
-            if self.modulation == 'BPSK':
-                symbols.append(-1 if bits[0] == 0 else 1)
-            elif self.modulation == 'QPSK':
-                # Use GNU Radio compatible mapping [0,1,3,2] -> constellation
-                constellation = np.array([1+1j, -1+1j, -1-1j, 1-1j], dtype=np.complex64) / np.sqrt(2)
-                
-                bit_pair = (bits[0], bits[1])
-                if bit_pair == (0, 0):
-                    symbol_idx = 0  # constellation[0]
-                elif bit_pair == (0, 1):
-                    symbol_idx = 1  # constellation[1]
-                elif bit_pair == (1, 0):
-                    symbol_idx = 3  # constellation[3]
-                elif bit_pair == (1, 1):
-                    symbol_idx = 2  # constellation[2]
-                
-                symbols.append(constellation[symbol_idx])
-            elif self.modulation == '8PSK':
-                # Simple 8PSK mapping
-                bit_val = sum(bit * (2**i) for i, bit in enumerate(reversed(bits[:3])))
-                angle = 2 * np.pi * bit_val / 8
-                symbols.append(np.exp(1j * angle))
-            elif self.modulation == '16QAM':
-                # Simple 16QAM mapping
-                i_bits = bits[:2]
-                q_bits = bits[2:4] if len(bits) >= 4 else [0, 0]
-                i_val = -3 + 2 * (i_bits[0] * 2 + i_bits[1])
-                q_val = -3 + 2 * (q_bits[0] * 2 + q_bits[1])
-                symbols.append((i_val + 1j * q_val) / np.sqrt(10))
-            elif self.modulation == '64QAM':
-                # Simple 64QAM mapping
-                i_bits = bits[:3]
-                q_bits = bits[3:6] if len(bits) >= 6 else [0, 0, 0]
-                i_val = -7 + 2 * (i_bits[0] * 4 + i_bits[1] * 2 + i_bits[2])
-                q_val = -7 + 2 * (q_bits[0] * 4 + q_bits[1] * 2 + q_bits[2])
-                symbols.append((i_val + 1j * q_val) / np.sqrt(42))
-            elif self.modulation == 'QAM256':
-                # Simple 256QAM mapping
-                i_bits = bits[:4]
-                q_bits = bits[4:8] if len(bits) >= 8 else [0, 0, 0, 0]
-                i_val = -15 + 2 * (i_bits[0] * 8 + i_bits[1] * 4 + i_bits[2] * 2 + i_bits[3])
-                q_val = -15 + 2 * (q_bits[0] * 8 + q_bits[1] * 4 + q_bits[2] * 2 + q_bits[3])
-                symbols.append((i_val + 1j * q_val) / np.sqrt(170))
-            else:
-                # Default to QPSK
-                constellation = np.array([1+1j, -1+1j, -1-1j, 1-1j], dtype=np.complex64) / np.sqrt(2)
-                bit_pair = (bits[0], bits[1])
-                if bit_pair == (0, 0):
-                    symbol_idx = 0
-                elif bit_pair == (0, 1):
-                    symbol_idx = 1
-                elif bit_pair == (1, 0):
-                    symbol_idx = 3
-                elif bit_pair == (1, 1):
-                    symbol_idx = 2
-                else:
-                    symbol_idx = 0
-                symbols.append(constellation[symbol_idx])
-        
-        symbols = np.array(symbols, dtype=np.complex64)
-        
-        # Upsample by inserting zeros
-        upsampled = np.zeros(len(symbols) * samples_per_symbol, dtype=np.complex64)
-        upsampled[::samples_per_symbol] = symbols
-        
-        # Generate RRC filter
-        alpha = 0.35  # Roll-off factor
-        num_taps = 101
-        t = np.arange(-num_taps//2, num_taps//2 + 1) / samples_per_symbol
-        
-        # RRC filter coefficients
-        rrc_coeffs = []
-        for time in t:
-            if time == 0:
-                rrc_coeffs.append(1.0 - alpha + (4*alpha/np.pi))
-            elif abs(time) == 1/(4*alpha):
-                rrc_coeffs.append((alpha/np.sqrt(2)) * ((1 + 2/np.pi) * np.sin(np.pi/(4*alpha)) + (1 - 2/np.pi) * np.cos(np.pi/(4*alpha))))
-            else:
-                numerator = np.sin(np.pi*time*(1-alpha)) + 4*alpha*time*np.cos(np.pi*time*(1+alpha))
-                denominator = np.pi*time*(1 - (4*alpha*time)**2)
-                rrc_coeffs.append(numerator / denominator)
-        
-        rrc_coeffs = np.array(rrc_coeffs)
-        
-        # Apply RRC filter
-        filtered_signal = sp_signal.lfilter(rrc_coeffs, 1.0, upsampled)
-        
-        # Normalize power
-        current_power = np.mean(np.abs(filtered_signal)**2)
-        if current_power > 0:
-            filtered_signal = filtered_signal / np.sqrt(current_power)
-        
-        # Pad or trim to target length
-        if len(filtered_signal) < target_length:
-            padded = np.zeros(target_length, dtype=np.complex64)
-            padded[:len(filtered_signal)] = filtered_signal
-            return padded
-        else:
-            return filtered_signal[:target_length]
     
     def _get_channel_coefficient(self, signal_length, speed_mps=5, sample_index=None):
         """Get channel coefficient using enhanced DeepMIMO + NeoRadium system"""

@@ -38,12 +38,12 @@ Diverse Sequences (Generalization Enhancement):
 ls_data/
 ├── core/
 │   ├── signal_generator.py      # Improved I/Q signal generation
-│   ├── channel_processor.py     # Enhanced channel modeling
+│   ├── receiver_pipeline.py     # Receiver-side processing with channels
 │   ├── spectrogram_engine.py    # Optimized spectrogram generation
-│   └── mcs_optimizer.py         # MCS separation optimization
+│   └── transmitter.py           # GNU Radio transmitter integration
 ├── config/
 │   ├── foundation_model.yaml    # Foundation model training config
-│   ├── downstr으해줘일ㅜㅇ에 놓eam_task.yaml     # Downstream task config
+│   ├── downstream_task.yaml         # Downstream task config
 │   └── validation.yaml          # Validation and testing config
 ├── tools/
 │   ├── validate_separation.py   # t-SNE separation analysis
@@ -66,6 +66,34 @@ ls_data/
 git clone https://github.com/your-repo/ls_data.git
 cd ls_data
 pip install -e .
+```
+
+### Receiver Pipeline Usage
+Generate realistic received spectrograms with DeepMIMO channels:
+
+```python
+from core import SignalGenerator, ReceiverPipeline
+
+# 1. Generate TX signals
+signal_gen = SignalGenerator()
+tx_signals = {}
+for mcs in ['QPSK_1/2', 'QAM16_3/4', 'QAM64_2/3']:
+    signals = signal_gen.generate_signals(mcs, num_signals=1, vec_length=8192)
+    tx_signals[mcs] = signals[0]
+
+# 2. Apply realistic channel effects
+receiver = ReceiverPipeline(cache_dir="./deepmimo_cache")
+results = receiver.generate_received_spectrograms(
+    tx_signals=tx_signals,
+    city_name="city_0_newyork",
+    num_channels=50,      # Number of channel realizations
+    fft_size=512         # Spectrogram resolution
+)
+
+# 3. Results include:
+# - SNR: -5, 0, 5, 10, 15, 20, 25 dB
+# - Doppler: static, pedestrian (1.5 m/s), vehicular (30 m/s)
+# - DeepMIMO multipath channels with realistic path delays/powers
 ```
 
 ### Generate Foundation Model Dataset
