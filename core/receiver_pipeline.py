@@ -167,21 +167,25 @@ def create_multi_city_dataset():
     logger.info("🚀 Multi-City Wireless Dataset Generation")
     logger.info("   Method: new_LWM main_datagen.py --pretrain")
     logger.info("   Policy: No fallback, no normalization, fail fast")
+    logger.info("   Mode: FAST TESTING (SNR 20dB, static, 32x32 only)")
+    logger.info("   Note: Uncomment lines for full production generation")
     
     # Configuration: All scenarios with all standards
-    #scenarios = ["city_1_losangeles", "city_2_chicago", "city_3_houston", "city_4_phoenix"]
-    scenarios = ["city_1_losangeles"]
-    standards = ["WiFi", "LTE", "5G"]
-    
-    # Spectrogram configurations (new_LWM settings)
+    scenarios = ["city_1_losangeles"]  # Fast testing: single city (uncomment below for multi-city)
+     # scenarios = ["city_1_losangeles", "city_2_chicago", "city_3_houston", "city_4_phoenix"]  # Full multi-city for production 
+    standards = ["LTE"]
+    # standards = ["WiFi", "LTE", "5G"]
+         # Spectrogram configurations (new_LWM settings)
     square_configs = [
-        (1552, 128, '32x32', {'nperseg': 16, 'noverlap': 12}),
-        (6160, 512, '128x128', {'nperseg': 32, 'noverlap': 24}),
-    ]
+         # (1552, 128, '32x32', {'nperseg': 16, 'noverlap': 12}),
+         (6160, 512, '128x128', {'nperseg': 32, 'noverlap': 24}),  # Commented for fast testing
+     ]
     
-    # Communication parameters
-    snr_levels = [-5, 0, 5, 10, 15, 20, 25]
-    speed_scenarios = {'static': 0, 'pedestrian': 1.5, 'vehicular': 30}  # Realistic speeds
+     # Communication parameters
+    snr_levels = [20]  # Fast testing: only SNR 20dB (uncomment below for full range)
+     # snr_levels = [-5, 0, 5, 10, 15, 20, 25]  # Full range for production
+    speed_scenarios = {'static': 0}  # Fast testing: only static (uncomment below for full mobility)
+     # speed_scenarios = {'static': 0, 'pedestrian': 1.5, 'vehicular': 30}  # Full mobility for production
     
     logger.info(f"📊 Configuration Summary:")
     logger.info(f"   Scenarios: {len(scenarios)} cities")

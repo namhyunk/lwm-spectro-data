@@ -113,10 +113,13 @@ def generate_tx_spectrograms_current_pipeline():
                     power_spec = np.abs(Zxx_shifted)**2
                     spec_db = 10 * np.log10(power_spec + 1e-12)
                     
-                    # Extract 32x32
+                    # Extract 32x32 (center frequency bins, all time frames)
                     if spec_db.shape[0] >= 32 and spec_db.shape[1] >= 32:
-                        center_freq = spec_db.shape[0] // 2
-                        spec_32x32 = spec_db[center_freq-16:center_freq+16, :32]
+                        # Extract center frequency bins (same as RX pipeline)
+                        freq_bins = spec_db.shape[0]
+                        center_start = freq_bins // 2 - 16  # target_size=32, so 32//2=16
+                        center_end = center_start + 32
+                        spec_32x32 = spec_db[center_start:center_end, :32]  # Use all 32 time frames
                         spectrograms.append(spec_32x32)
                 
                 tx_spectrograms[mcs_display_name] = np.array(spectrograms)

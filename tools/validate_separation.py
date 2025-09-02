@@ -19,7 +19,7 @@ from pathlib import Path
 
 logger = logging.getLogger(__name__)
 
-def load_latest_spectrograms(snr_db=20, speed='static', size='32x32'):
+def load_latest_spectrograms(snr_db=20, speed='static', size='128x128'):
     """Load latest received spectrograms from pipeline output"""
     
     print(f"📁 Loading received spectrograms: SNR={snr_db}dB, {speed}, {size}")
@@ -444,8 +444,8 @@ def analyze_received_spectrograms():
     print("🔬 Received Spectrograms MCS Separation Analysis")
     print("=" * 50)
     
-    # Load 32x32 received spectrograms for SNR 20dB static
-    pattern = 'spectrograms/city_1_losangeles/**/SNR20dB/static/**/*1552samples*128FFT*.pkl'
+    # Load 128x128 received spectrograms for SNR 20dB static
+    pattern = 'spectrograms/city_1_losangeles/**/SNR20dB/static/**/*6160samples*512FFT*.pkl'
     files = glob.glob(pattern, recursive=True)
     print(f'📁 Found {len(files)} received spectrogram files')
     
