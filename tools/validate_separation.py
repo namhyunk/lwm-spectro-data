@@ -439,37 +439,53 @@ def main():
     
     return 0
 
-def analyze_received_spectrograms():
-    """Analyze received spectrograms from city_1_losangeles SNR 20dB static"""
-    print("🔬 Received Spectrograms MCS Separation Analysis")
-    print("=" * 50)
-    
-    # Load 128x128 received spectrograms for SNR 20dB static
-    pattern = 'spectrograms/city_1_losangeles/**/SNR20dB/static/**/*6160samples*512FFT*.pkl'
+def load_standard_separated_data(pattern='spectrograms/**/SNR20dB/static/**/*6160samples*512FFT*.pkl'):
+    """Load and separate spectrograms by communication standard (WiFi, LTE, 5G)"""
+
     files = glob.glob(pattern, recursive=True)
     print(f'📁 Found {len(files)} received spectrogram files')
-    
+
     if len(files) == 0:
         print("❌ No received spectrogram files found!")
-        print("   Make sure receiver pipeline has been run and generated data")
-        return
-    
-    mcs_data = {}
+        return {}, 0
+
+    # Separate data by standard
+    standard_data = {
+        'WiFi': {},
+        'LTE': {},
+        '5G': {}
+    }
+
     total_loaded = 0
-    
+
     for file_path in files:
         try:
             with open(file_path, 'rb') as f:
                 data = pickle.load(f)
-            
+
             if 'spectrograms' in data and 'configuration' in data:
                 spec = data['spectrograms']
                 config = data['configuration']
-                
+
+                # Extract standard from file path or config
+                standard = 'Unknown'
+                if 'standard' in config:
+                    standard = config['standard']
+                elif 'WiFi' in file_path:
+                    standard = 'WiFi'
+                elif 'LTE' in file_path:
+                    standard = 'LTE'
+                elif '5G' in file_path:
+                    standard = '5G'
+
+                # Skip if unknown standard
+                if standard not in standard_data:
+                    continue
+
                 # Extract MCS name in fraction format
                 modulation = config['modulation']
                 code_rate = config['code_rate']
-                
+
                 # Convert to fraction format (e.g., "QPSK 1/2")
                 if code_rate == 1/3:
                     rate_str = "1/3"
@@ -483,95 +499,211 @@ def analyze_received_spectrograms():
                     rate_str = "5/6"
                 else:
                     rate_str = f"{code_rate:.3f}"
-                
+
                 mcs_name = f"{modulation} {rate_str}"
-                
-                if mcs_name not in mcs_data:
-                    mcs_data[mcs_name] = []
-                
+
+                if mcs_name not in standard_data[standard]:
+                    standard_data[standard][mcs_name] = []
+
                 # Add all spectrograms from this file
                 for i in range(len(spec)):
-                    mcs_data[mcs_name].append(spec[i])
+                    standard_data[standard][mcs_name].append(spec[i])
                     total_loaded += 1
-                
-                print(f'   ✅ {mcs_name}: {len(spec)} spectrograms from {Path(file_path).name}')
-            
+
+                print(f'   ✅ [{standard}] {mcs_name}: {len(spec)} spectrograms from {Path(file_path).name}')
+
         except Exception as e:
             print(f'   ❌ Error loading {file_path}: {e}')
-    
-    if not mcs_data:
+
+    # Filter out empty standards
+    filtered_data = {std: data for std, data in standard_data.items() if data}
+
+    if not filtered_data:
         print("❌ No valid spectrogram data loaded!")
+        return {}, 0
+
+    return filtered_data, total_loaded
+
+def analyze_received_spectrograms():
+    """Analyze received spectrograms from city_1_losangeles SNR 20dB static"""
+    print("🔬 Received Spectrograms MCS Separation Analysis")
+    print("=" * 50)
+
+    # Load and separate data by standard
+    standard_data, total_loaded = load_standard_separated_data()
+
+    if not standard_data:
         return
-    
+
     print(f'\n📊 Loaded Data Summary:')
     print(f'   Total spectrograms: {total_loaded}')
-    print(f'   MCS classes: {len(mcs_data)}')
-    for mcs_name, spectrograms in mcs_data.items():
-        print(f'   {mcs_name}: {len(spectrograms)} samples')
+    print(f'   Standards: {list(standard_data.keys())}')
+
+    for standard, mcs_data in standard_data.items():
+        print(f'   {standard}: {len(mcs_data)} MCS classes')
+        for mcs_name, spectrograms in mcs_data.items():
+            print(f'     - {mcs_name}: {len(spectrograms)} samples')
+
+    # Combine all data for overall analysis
+    all_mcs_data = {}
+    for std_data in standard_data.values():
+        for mcs_name, specs in std_data.items():
+            if mcs_name not in all_mcs_data:
+                all_mcs_data[mcs_name] = []
+            all_mcs_data[mcs_name].extend(specs)
     
-    # Perform t-SNE analysis
-    print(f'\n🔬 Performing t-SNE MCS Separation Analysis...')
-    
+    # Create 2x2 subplot visualization
+    create_standard_separation_plot(standard_data, all_mcs_data)
+
+    # Perform overall t-SNE analysis
+    print(f'\n🔬 Performing Overall t-SNE MCS Separation Analysis...')
+
     # Prepare data for t-SNE
     all_spectrograms = []
     all_labels = []
-    
-    for mcs_name, spectrograms in mcs_data.items():
+
+    for mcs_name, spectrograms in all_mcs_data.items():
         for spec in spectrograms:
             all_spectrograms.append(spec.flatten())
             all_labels.append(mcs_name)
-    
+
     X = np.array(all_spectrograms)
     labels = np.array(all_labels)
-    
+
     print(f'   Data shape: {X.shape}')
     print(f'   Labels: {len(set(labels))} unique classes')
-    
+
     # Standardize data
     scaler = StandardScaler()
     X_scaled = scaler.fit_transform(X)
-    
+
     # t-SNE analysis
     tsne = TSNE(n_components=2, random_state=42, perplexity=min(30, len(X)//4))
     X_tsne = tsne.fit_transform(X_scaled)
-    
-    # Plot results
-    plt.figure(figsize=(15, 10))
-    unique_labels = sorted(list(set(labels)))
-    colors = plt.cm.tab10(np.linspace(0, 1, len(unique_labels)))
-    
-    for i, label in enumerate(unique_labels):
-        mask = labels == label
-        plt.scatter(X_tsne[mask, 0], X_tsne[mask, 1], 
-                   c=[colors[i]], label=label, alpha=0.7, s=50)
-    
-    plt.title('t-SNE: Received Spectrograms MCS Separation\\n(SNR 20dB, Static, After Channel Effects)')
-    plt.xlabel('t-SNE Component 1')
-    plt.ylabel('t-SNE Component 2')
-    plt.legend(bbox_to_anchor=(1.05, 1), loc='upper left')
-    plt.grid(True, alpha=0.3)
-    plt.tight_layout()
-    plt.savefig('received_spectrograms_mcs_separation.png', dpi=300, bbox_inches='tight')
-    plt.show()
-    
+
     # Calculate separation metrics
     metrics = calculate_separation_metrics(X_tsne, labels)
-    
-    print(f'\n🎯 Received Spectrograms Separation Results:')
+
+    print(f'\n🎯 Overall MCS Separation Results:')
     print(f'   Separation Ratio: {metrics["separation_ratio"]:.3f}')
     print(f'   Inter-class Distance: {metrics["inter_class_distance"]:.3f}')
     print(f'   Intra-class Distance: {metrics["intra_class_distance"]:.3f}')
-    
+
     separation_ratio = metrics["separation_ratio"]
-    
+
     if separation_ratio > 2.0:
         print('   ✅ Excellent separation after channel effects!')
     elif separation_ratio > 1.5:
         print('   ✅ Good separation maintained through channels')
     else:
         print('   ⚠️ Channel effects degraded MCS separation')
-    
+
     return separation_ratio
+
+def create_standard_separation_plot(standard_data, all_mcs_data):
+    """Create 2x2 subplot visualization for standard-separated MCS analysis"""
+
+    print(f'\n📊 Creating 2x2 Standard Separation Visualization...')
+
+    # Create 2x2 subplot figure
+    fig, axes = plt.subplots(2, 2, figsize=(16, 12))
+    fig.suptitle('Standard-Separated MCS Separation Analysis\n(SNR 20dB, Static, After Channel Effects)',
+                 fontsize=16, fontweight='bold', y=0.98)
+
+    # Define subplot positions
+    standards = ['WiFi', '5G', 'LTE', 'Combined']
+    positions = [(0, 0), (0, 1), (1, 0), (1, 1)]
+
+    for i, (standard, pos) in enumerate(zip(standards, positions)):
+        ax = axes[pos]
+
+        if standard == 'Combined':
+            # Use all data for combined plot
+            plot_data = all_mcs_data
+            title = f'Combined (All {len(plot_data)} MCS)'
+        else:
+            # Use standard-specific data
+            if standard in standard_data and standard_data[standard]:
+                plot_data = standard_data[standard]
+                title = f'{standard} ({len(plot_data)} MCS)'
+            else:
+                # Empty subplot for missing standard
+                ax.text(0.5, 0.5, f'{standard}\n(No Data)',
+                       ha='center', va='center', transform=ax.transAxes,
+                       fontsize=12, color='gray')
+                ax.set_title(title, fontsize=14, fontweight='bold')
+                ax.grid(True, alpha=0.3)
+                continue
+
+        # Prepare data for this subplot
+        subplot_spectrograms = []
+        subplot_labels = []
+
+        for mcs_name, spectrograms in plot_data.items():
+            # Limit samples per class for better visualization
+            max_samples = 500
+            selected_specs = spectrograms[:max_samples]
+
+            for spec in selected_specs:
+                subplot_spectrograms.append(spec.flatten())
+                subplot_labels.append(mcs_name)
+
+        if not subplot_spectrograms:
+            ax.text(0.5, 0.5, f'{standard}\n(No Valid Data)',
+                   ha='center', va='center', transform=ax.transAxes,
+                   fontsize=12, color='red')
+            ax.set_title(title, fontsize=14, fontweight='bold')
+            ax.grid(True, alpha=0.3)
+            continue
+
+        X = np.array(subplot_spectrograms)
+        labels = np.array(subplot_labels)
+
+        # Standardize data
+        scaler = StandardScaler()
+        X_scaled = scaler.fit_transform(X)
+
+        # t-SNE for this subplot (use smaller perplexity for speed)
+        perplexity = min(20, max(5, len(X) // 10))
+        tsne = TSNE(n_components=2, random_state=42, perplexity=perplexity, max_iter=500)
+        X_tsne = tsne.fit_transform(X_scaled)
+
+        # Plot data points
+        unique_labels = sorted(list(set(labels)))
+        colors = plt.cm.tab10(np.linspace(0, 1, len(unique_labels)))
+
+        for j, label in enumerate(unique_labels):
+            mask = labels == label
+            ax.scatter(X_tsne[mask, 0], X_tsne[mask, 1],
+                      c=[colors[j]], label=label, alpha=0.7, s=30)
+
+        # Calculate quick separation metrics
+        metrics = calculate_separation_metrics(X_tsne, labels)
+        separation_ratio = metrics["separation_ratio"]
+
+        # Set title with metrics
+        quality_color = 'green' if separation_ratio > 2.0 else 'orange' if separation_ratio > 1.5 else 'red'
+        ax.set_title(f'{title}\nRatio: {separation_ratio:.2f}',
+                    fontsize=12, fontweight='bold', color=quality_color)
+
+        ax.set_xlabel('t-SNE 1', fontsize=10)
+        ax.set_ylabel('t-SNE 2', fontsize=10)
+        ax.grid(True, alpha=0.3)
+
+        # Add legend only for first subplot to avoid clutter
+        if i == 0:
+            ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left', fontsize=8)
+
+    # Adjust layout and save
+    plt.tight_layout()
+    plt.subplots_adjust(top=0.88, right=0.85, hspace=0.3, wspace=0.3)
+
+    # Save plot
+    output_file = 'standard_separated_mcs_analysis.png'
+    plt.savefig(output_file, dpi=300, bbox_inches='tight')
+    print(f'📈 Saved 2x2 standard separation plot: {output_file}')
+
+    plt.show()
 
 def analyze_128x128_data():
     """Analyze 128x128 high resolution spectrograms"""
