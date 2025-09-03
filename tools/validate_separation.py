@@ -507,14 +507,25 @@ def load_standard_separated_data(pattern=None, city_name=None):
                 else:
                     rate_str = f"{code_rate:.3f}"
 
+                                # Create combined label with standard + MCS
+                combined_mcs_name = f"{standard}_{modulation}_{rate_str}"
+
                 mcs_name = f"{modulation} {rate_str}"
 
                 if mcs_name not in standard_data[standard]:
                     standard_data[standard][mcs_name] = []
 
+                # Also store combined labels for all data
+                if 'combined_labels' not in standard_data[standard]:
+                    standard_data[standard]['combined_labels'] = {}
+
+                if combined_mcs_name not in standard_data[standard]['combined_labels']:
+                    standard_data[standard]['combined_labels'][combined_mcs_name] = []
+
                 # Add all spectrograms from this file
                 for i in range(len(spec)):
                     standard_data[standard][mcs_name].append(spec[i])
+                    standard_data[standard]['combined_labels'][combined_mcs_name].append(spec[i])
                     total_loaded += 1
 
                 print(f'   ✅ [{standard}] {mcs_name}: {len(spec)} spectrograms from {Path(file_path).name}')
@@ -551,21 +562,52 @@ def analyze_received_spectrograms(city_name=None):
     print(f'   Total spectrograms: {total_loaded}')
     print(f'   Standards: {list(standard_data.keys())}')
 
+    # Count total unique MCS classes
+    all_mcs_names = set()
+    for std_data in standard_data.values():
+        for mcs_name in std_data.keys():
+            if mcs_name != 'combined_labels':
+                all_mcs_names.add(mcs_name)
+    total_unique_mcs = len(all_mcs_names)
+
+    print(f'   Total unique MCS classes: {total_unique_mcs}')
+
     for standard, mcs_data in standard_data.items():
-        print(f'   {standard}: {len(mcs_data)} MCS classes')
+        # Count MCS classes (excluding combined_labels)
+        mcs_classes = [k for k in mcs_data.keys() if k != 'combined_labels']
+        print(f'   {standard}: {len(mcs_classes)} MCS classes')
         for mcs_name, spectrograms in mcs_data.items():
-            print(f'     - {mcs_name}: {len(spectrograms)} samples')
+            if mcs_name != 'combined_labels':
+                print(f'     - {mcs_name}: {len(spectrograms)} samples')
+
+        # Show combined labels if available
+        if 'combined_labels' in mcs_data:
+            print(f'     → Combined 22-class labels: {len(mcs_data["combined_labels"])} classes')
+
+    # Show final 22-class combined data summary
+    if combined_22class_data:
+        print(f'   Final 22-class combined data: {len(combined_22class_data)} unique classes')
+        print(f'   Sample 22-class labels: {list(combined_22class_data.keys())[:3]}...')
 
     # Combine all data for overall analysis
     all_mcs_data = {}
+    combined_22class_data = {}
+
     for std_data in standard_data.values():
+        # Combine MCS data (original format)
         for mcs_name, specs in std_data.items():
-            if mcs_name not in all_mcs_data:
-                all_mcs_data[mcs_name] = []
-            all_mcs_data[mcs_name].extend(specs)
+            if mcs_name != 'combined_labels':  # Skip combined_labels
+                if mcs_name not in all_mcs_data:
+                    all_mcs_data[mcs_name] = []
+                all_mcs_data[mcs_name].extend(specs)
+
+        # Combine 22-class data (standard + MCS format)
+        if 'combined_labels' in std_data:
+            for combined_name, specs in std_data['combined_labels'].items():
+                combined_22class_data[combined_name] = specs
     
     # Create 2x2 subplot visualization
-    create_standard_separation_plot(standard_data, all_mcs_data)
+    create_standard_separation_plot(standard_data, all_mcs_data, combined_22class_data)
 
     # Perform overall t-SNE analysis
     print(f'\n🔬 Performing Overall t-SNE MCS Separation Analysis...')
@@ -612,7 +654,7 @@ def analyze_received_spectrograms(city_name=None):
 
     return separation_ratio
 
-def create_standard_separation_plot(standard_data, all_mcs_data):
+def create_standard_separation_plot(standard_data, all_mcs_data, combined_22class_data=None):
     """Create 2x2 subplot visualization for standard-separated MCS analysis"""
 
     print(f'\n📊 Creating 2x2 Standard Separation Visualization...')
@@ -630,14 +672,19 @@ def create_standard_separation_plot(standard_data, all_mcs_data):
         ax = axes[pos]
 
         if standard == 'Combined':
-            # Use all data for combined plot
-            plot_data = all_mcs_data
-            title = f'Combined (All {len(plot_data)} MCS)'
+            # Use 22-class combined data if available, otherwise fall back to all_mcs_data
+            if combined_22class_data:
+                plot_data = combined_22class_data
+                title = f'Combined (22 Classes)'
+            else:
+                plot_data = all_mcs_data
+                title = f'Combined (All {len(plot_data)} MCS)'
         else:
-            # Use standard-specific data
+            # Use standard-specific data (exclude combined_labels)
             if standard in standard_data and standard_data[standard]:
-                plot_data = standard_data[standard]
-                title = f'{standard} ({len(plot_data)} MCS)'
+                plot_data = {k: v for k, v in standard_data[standard].items() if k != 'combined_labels'}
+                mcs_count = len([k for k in plot_data.keys() if k != 'combined_labels'])
+                title = f'{standard} ({mcs_count} MCS)'
             else:
                 # Empty subplot for missing standard
                 ax.text(0.5, 0.5, f'{standard}\n(No Data)',
@@ -706,10 +753,7 @@ def create_standard_separation_plot(standard_data, all_mcs_data):
         ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left', fontsize=6)
 
     # Add explanation text
-    explanation = ("Separation Ratio = Inter-class Distance / Intra-class Distance\n"
-                  "• > 2.0: Excellent separation (different MCS classes are well-separated)\n"
-                  "• > 1.5: Good separation (reasonable class distinction)\n"
-                  "• < 1.5: Poor separation (MCS classes overlap significantly)")
+    explanation = "Separation Ratio = Inter-class Distance / Intra-class Distance"
 
     fig.text(0.5, 0.02, explanation, ha='center', fontsize=9,
              style='italic', bbox=dict(boxstyle='round,pad=0.3', facecolor='lightblue', alpha=0.8))
