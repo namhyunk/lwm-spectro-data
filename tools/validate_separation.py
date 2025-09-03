@@ -439,8 +439,15 @@ def main():
     
     return 0
 
-def load_standard_separated_data(pattern='spectrograms/**/SNR20dB/static/**/*6160samples*512FFT*.pkl'):
+def load_standard_separated_data(pattern=None, city_name=None):
     """Load and separate spectrograms by communication standard (WiFi, LTE, 5G)"""
+
+    # Set default pattern if not provided
+    if pattern is None:
+        if city_name is not None:
+            pattern = f'spectrograms/{city_name}/**/SNR20dB/static/**/*6160samples*512FFT*.pkl'
+        else:
+            pattern = 'spectrograms/**/SNR20dB/static/**/*6160samples*512FFT*.pkl'
 
     files = glob.glob(pattern, recursive=True)
     print(f'📁 Found {len(files)} received spectrogram files')
@@ -524,13 +531,18 @@ def load_standard_separated_data(pattern='spectrograms/**/SNR20dB/static/**/*616
 
     return filtered_data, total_loaded
 
-def analyze_received_spectrograms():
-    """Analyze received spectrograms from city_1_losangeles SNR 20dB static"""
-    print("🔬 Received Spectrograms MCS Separation Analysis")
-    print("=" * 50)
+def analyze_received_spectrograms(city_name=None):
+    """Analyze received spectrograms from specified city SNR 20dB static"""
+
+    if city_name:
+        print(f"🔬 Received Spectrograms MCS Separation Analysis - {city_name}")
+        print("=" * (50 + len(city_name)))
+    else:
+        print("🔬 Received Spectrograms MCS Separation Analysis - All Cities")
+        print("=" * 60)
 
     # Load and separate data by standard
-    standard_data, total_loaded = load_standard_separated_data()
+    standard_data, total_loaded = load_standard_separated_data(city_name=city_name)
 
     if not standard_data:
         return
@@ -683,20 +695,28 @@ def create_standard_separation_plot(standard_data, all_mcs_data):
 
         # Set title with metrics
         quality_color = 'green' if separation_ratio > 2.0 else 'orange' if separation_ratio > 1.5 else 'red'
-        ax.set_title(f'{title}\nRatio: {separation_ratio:.2f}',
-                    fontsize=12, fontweight='bold', color=quality_color)
+        ax.set_title(f'{title}\nSeparation Ratio: {separation_ratio:.2f}',
+                    fontsize=11, fontweight='bold', color=quality_color)
 
         ax.set_xlabel('t-SNE 1', fontsize=10)
         ax.set_ylabel('t-SNE 2', fontsize=10)
         ax.grid(True, alpha=0.3)
 
-        # Add legend only for first subplot to avoid clutter
-        if i == 0:
-            ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left', fontsize=8)
+        # Add legend for each subplot
+        ax.legend(bbox_to_anchor=(1.05, 1), loc='upper left', fontsize=6)
+
+    # Add explanation text
+    explanation = ("Separation Ratio = Inter-class Distance / Intra-class Distance\n"
+                  "• > 2.0: Excellent separation (different MCS classes are well-separated)\n"
+                  "• > 1.5: Good separation (reasonable class distinction)\n"
+                  "• < 1.5: Poor separation (MCS classes overlap significantly)")
+
+    fig.text(0.5, 0.02, explanation, ha='center', fontsize=9,
+             style='italic', bbox=dict(boxstyle='round,pad=0.3', facecolor='lightblue', alpha=0.8))
 
     # Adjust layout and save
     plt.tight_layout()
-    plt.subplots_adjust(top=0.88, right=0.85, hspace=0.3, wspace=0.3)
+    plt.subplots_adjust(top=0.88, right=0.85, hspace=0.3, wspace=0.3, bottom=0.15)
 
     # Save plot
     output_file = 'standard_separated_mcs_analysis.png'
@@ -918,7 +938,9 @@ if __name__ == "__main__":
     import sys
     if len(sys.argv) > 1:
         if sys.argv[1] == "received":
-            analyze_received_spectrograms()
+            # Check if city name is provided
+            city_name = sys.argv[2] if len(sys.argv) > 2 else None
+            analyze_received_spectrograms(city_name=city_name)
         elif sys.argv[1] == "latest":
             analyze_latest_data()
         elif sys.argv[1] == "128x128":
@@ -927,11 +949,12 @@ if __name__ == "__main__":
             analyze_25overlap_data()
         elif sys.argv[1] == "--help" or sys.argv[1] == "-h":
             print("Usage:")
-            print("  python validate_separation.py received    # Analyze received spectrograms (recommended)")
-            print("  python validate_separation.py 25overlap   # Analyze 25% overlap data")
-            print("  python validate_separation.py 128x128     # Analyze 128x128 data") 
-            print("  python validate_separation.py latest      # Analyze latest data")
-            print("  python validate_separation.py [options]   # Original CLI mode")
+            print("  python validate_separation.py received                   # Analyze all cities received spectrograms")
+            print("  python validate_separation.py received city_0_newyork   # Analyze specific city spectrograms")
+            print("  python validate_separation.py 25overlap                  # Analyze 25% overlap data")
+            print("  python validate_separation.py 128x128                    # Analyze 128x128 data")
+            print("  python validate_separation.py latest                     # Analyze latest data")
+            print("  python validate_separation.py [options]                  # Original CLI mode")
         else:
             # Original argparse mode
             exit(main())
@@ -940,10 +963,11 @@ if __name__ == "__main__":
         print("🔬 MCS Separation Analysis Tool")
         print("=" * 35)
         print("Available analysis options:")
-        print("  python validate_separation.py received    # 🎯 Received spectrograms analysis (recommended)")
-        print("  python validate_separation.py 25overlap   # 25% window overlap analysis")
-        print("  python validate_separation.py 128x128     # High resolution analysis")
-        print("  python validate_separation.py latest      # Latest data analysis")
+        print("  python validate_separation.py received                   # 🎯 Analyze all cities received spectrograms")
+        print("  python validate_separation.py received city_0_newyork   # 🎯 Analyze specific city spectrograms")
+        print("  python validate_separation.py 25overlap                  # 25% window overlap analysis")
+        print("  python validate_separation.py 128x128                    # High resolution analysis")
+        print("  python validate_separation.py latest                     # Latest data analysis")
         print()
         print("Or use original CLI mode with --spectrograms and --labels arguments")
 
