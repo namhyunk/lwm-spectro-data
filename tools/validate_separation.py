@@ -584,11 +584,6 @@ def analyze_received_spectrograms(city_name=None):
         if 'combined_labels' in mcs_data:
             print(f'     → Combined 22-class labels: {len(mcs_data["combined_labels"])} classes')
 
-    # Show final 22-class combined data summary
-    if combined_22class_data:
-        print(f'   Final 22-class combined data: {len(combined_22class_data)} unique classes')
-        print(f'   Sample 22-class labels: {list(combined_22class_data.keys())[:3]}...')
-
     # Combine all data for overall analysis
     all_mcs_data = {}
     combined_22class_data = {}
@@ -605,7 +600,12 @@ def analyze_received_spectrograms(city_name=None):
         if 'combined_labels' in std_data:
             for combined_name, specs in std_data['combined_labels'].items():
                 combined_22class_data[combined_name] = specs
-    
+
+    # Show final 22-class combined data summary
+    if combined_22class_data:
+        print(f'   Final 22-class combined data: {len(combined_22class_data)} unique classes')
+        print(f'   Sample 22-class labels: {list(combined_22class_data.keys())[:3]}...')
+
     # Create 2x2 subplot visualization
     create_standard_separation_plot(standard_data, all_mcs_data, combined_22class_data)
 
