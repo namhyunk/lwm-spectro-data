@@ -727,9 +727,20 @@ def create_standard_separation_plot(standard_data, all_mcs_data, combined_22clas
         tsne = TSNE(n_components=2, random_state=42, perplexity=perplexity, max_iter=500)
         X_tsne = tsne.fit_transform(X_scaled)
 
-        # Plot data points
+        # Plot data points with distinct colors for up to 22 classes
         unique_labels = sorted(list(set(labels)))
-        colors = plt.cm.tab10(np.linspace(0, 1, len(unique_labels)))
+
+        # Create distinct colors for up to 22 classes by combining multiple colormaps
+        if len(unique_labels) <= 10:
+            colors = plt.cm.tab10(np.linspace(0, 1, len(unique_labels)))
+        elif len(unique_labels) <= 12:
+            colors = plt.cm.Set3(np.linspace(0, 1, len(unique_labels)))
+        elif len(unique_labels) <= 22:
+            # Use nipy_spectral for 22 distinct colors
+            colors = plt.cm.nipy_spectral(np.linspace(0, 1, len(unique_labels)))
+        else:
+            # For more than 22 classes, use a very large colormap
+            colors = plt.cm.gist_ncar(np.linspace(0, 1, len(unique_labels)))
 
         for j, label in enumerate(unique_labels):
             mask = labels == label
