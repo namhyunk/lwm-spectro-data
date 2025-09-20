@@ -18,13 +18,17 @@ from pathlib import Path
 from typing import Dict, List, Tuple
 import argparse
 
+from core.paths import get_spectrogram_base_dir
+
 logger = logging.getLogger(__name__)
 
 def load_rx_spectrograms(snr_db=20, speed='static'):
     """Load received spectrograms for analysis"""
 
-    pattern = 'spectrograms/city_1_losangeles/**/SNR20dB/static/**/*6160samples*512FFT*.pkl'
+    base_path = Path(get_spectrogram_base_dir())
+    pattern = str(base_path / "city_1_losangeles/**/SNR20dB/static/**/*6160samples*512FFT*.pkl")
     files = glob.glob(pattern, recursive=True)
+    print(f'📁 Base directory: {base_path}')
     print(f'📁 Found {len(files)} received spectrogram files')
 
     if len(files) == 0:

@@ -14,8 +14,12 @@ import random
 from typing import List, Dict, Optional, Tuple, Any
 from dataclasses import dataclass
 
+from .paths import get_spectrogram_base_dir
+
 # Set up logging
 logger = logging.getLogger(__name__)
+
+SPECTROGRAM_BASE_DIR = str(get_spectrogram_base_dir())
 
 @dataclass
 class DopplerProfile:
@@ -261,7 +265,7 @@ def create_multi_city_dataset():
             
             # Initialize DatasetGenerator
             dataset_gen = DatasetGenerator(
-                output_dir="./spectrograms",
+                output_dir=SPECTROGRAM_BASE_DIR,
                 cache_dir="./deepmimo_cache"
             )
             
@@ -416,7 +420,7 @@ def create_multi_city_dataset():
                                         window_label = f"win{spectrogram_config.nperseg}_ovlp{spectrogram_config.noverlap}"
 
                                         folder_path = os.path.join(
-                                            "./spectrograms",
+                                            SPECTROGRAM_BASE_DIR,
                                             scenario_name,
                                             assigned_standard,
                                             config.modulation,
@@ -476,7 +480,7 @@ def create_multi_city_dataset():
                                             f"{stats['mean']:.6f},{stats['std']:.6f},{stats['min']:.6f},{stats['max']:.6f},"
                                             f"{spectrogram_config.sample_rate:.2f},{spectrogram_config.nperseg},{spectrogram_config.noverlap}\n"
                                         )
-                                        log_dir = os.path.join("./spectrograms", "logs")
+                                        log_dir = os.path.join(SPECTROGRAM_BASE_DIR, "logs")
                                         os.makedirs(log_dir, exist_ok=True)
                                         log_path = os.path.join(log_dir, "snr_statistics.csv")
                                         if not os.path.exists(log_path):
@@ -542,7 +546,7 @@ def main():
             logger.info(f"   ✅ Scenarios: {total_scenarios}")
             logger.info(f"   ✅ Standard-size combinations: {total_combinations}")
             logger.info(f"   ✅ Expected samples per config: 1000")
-            logger.info(f"   ✅ Storage: ./spectrograms/")
+            logger.info(f"   ✅ Storage: {SPECTROGRAM_BASE_DIR}/")
             
             logger.info(f"\n🎯 Generated Structure:")
             for scenario, scenario_data in results.items():

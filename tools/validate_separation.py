@@ -17,6 +17,8 @@ import pickle
 import glob
 from pathlib import Path
 
+from core.paths import get_spectrogram_base_dir
+
 logger = logging.getLogger(__name__)
 
 def load_latest_spectrograms(snr_db=20, speed='static', size='128x128'):
@@ -24,11 +26,14 @@ def load_latest_spectrograms(snr_db=20, speed='static', size='128x128'):
     
     print(f"📁 Loading received spectrograms: SNR={snr_db}dB, {speed}, {size}")
     
+    base_path = Path(get_spectrogram_base_dir())
+    print(f"   Base directory: {base_path}")
+
     # Determine pattern based on size
     if size == '32x32':
-        pattern = f'spectrograms/**/SNR{snr_db}dB/{speed}/**/*1552samples*128FFT*.pkl'
+        pattern = str(base_path / f"**/SNR{snr_db}dB/{speed}/**/*1552samples*128FFT*.pkl")
     else:  # 128x128
-        pattern = f'spectrograms/**/SNR{snr_db}dB/{speed}/**/*6160samples*512FFT*.pkl'
+        pattern = str(base_path / f"**/SNR{snr_db}dB/{speed}/**/*6160samples*512FFT*.pkl")
     
     all_files = glob.glob(pattern, recursive=True)
     
@@ -443,13 +448,16 @@ def load_standard_separated_data(pattern=None, city_name=None):
     """Load and separate spectrograms by communication standard (WiFi, LTE, 5G)"""
 
     # Set default pattern if not provided
+    base_path = Path(get_spectrogram_base_dir())
+
     if pattern is None:
         if city_name is not None:
-            pattern = f'spectrograms/{city_name}/**/SNR20dB/static/**/*6160samples*512FFT*.pkl'
+            pattern = str(base_path / f"{city_name}/**/SNR20dB/static/**/*6160samples*512FFT*.pkl")
         else:
-            pattern = 'spectrograms/**/SNR20dB/static/**/*6160samples*512FFT*.pkl'
+            pattern = str(base_path / "**/SNR20dB/static/**/*6160samples*512FFT*.pkl")
 
     files = glob.glob(pattern, recursive=True)
+    print(f'📁 Base directory: {base_path}')
     print(f'📁 Found {len(files)} received spectrogram files')
 
     if len(files) == 0:
@@ -811,4 +819,3 @@ if __name__ == "__main__":
         print("  python validate_separation.py received city_0_newyork   # 🎯 Analyze specific city spectrograms")
         print()
         print("Or use original CLI mode with --spectrograms and --labels arguments")
-

@@ -12,6 +12,8 @@ import pickle
 import os
 from fractions import Fraction
 
+from .paths import get_spectrogram_base_dir
+
 # 🎨 COLORBAR SETTINGS
 # Option 1: Fixed range for consistent comparison
 GLOBAL_VMIN = -120  # dB - noise floor level
@@ -26,6 +28,12 @@ if USE_ADAPTIVE_COLORBAR:
     print(f"🎨 Using adaptive colorbar range (5th-95th percentile)")
 else:
     print(f"🎨 Using fixed colorbar range: {GLOBAL_VMIN} to {GLOBAL_VMAX} dB")
+
+
+def _resolve_base_dir(config_info):
+    """Return the base directory for spectrogram artifacts."""
+
+    return config_info.get('base_dir', str(get_spectrogram_base_dir()))
 
 
 def generate_spectrogram(config_data, sample_rate=200e3, nperseg=64, noverlap=32, nfft=64, freq_limit_khz=None):
@@ -143,6 +151,7 @@ def show_popup_spectrogram(spectrograms_array, f, t, config_info, total_combinat
     """Show first spectrogram as popup window with improved complex signal visualization"""
     
     print(f"🖼️  Showing first spectrogram as popup (FFT={config_info['nfft']})...")
+    base_dir = _resolve_base_dir(config_info)
     
     # Check if GUI is available
     import os
@@ -153,10 +162,10 @@ def show_popup_spectrogram(spectrograms_array, f, t, config_info, total_combinat
             base_path_parts = config_info['base_path'].split(os.sep)
             base_without_timestamp = os.sep.join(base_path_parts[:-1])
             example_path = os.path.join(base_without_timestamp, "[FFT_size]", config_info['session_timestamp'], "figures")
-            rel_path = os.path.relpath(example_path, config_info.get('base_dir', 'spectrograms'))
+            rel_path = os.path.relpath(example_path, base_dir)
             print(f"📁 Spectrograms will be saved to: {rel_path}")
         else:
-            print(f"📁 First spectrogram saved to: spectrograms/figure/spectrograms/")
+            print(f"📁 First spectrogram saved to: {base_dir}/figure/spectrograms/")
         print(f"🖼️  Please check the saved PNG files for visualization")
         return
     
@@ -303,7 +312,7 @@ def save_spectrogram_data(spectrograms_array, config_info, output_dir=None):
         pickle.dump(spectrogram_config, file_obj)
     
     # Get relative path for display
-    rel_path = os.path.relpath(spec_output_path, config_info.get('base_dir', 'spectrograms'))
+    rel_path = os.path.relpath(spec_output_path, _resolve_base_dir(config_info))
     print(f"💾 Saved spectrogram: {rel_path} ({spectrograms_array.nbytes/(1024**2):.1f}MB)")
     return spec_output_path
 
@@ -411,7 +420,7 @@ def save_spectrogram_visualization(spectrograms_array, f, t, config_info, output
     plt.close()
     
     # Get relative path for display
-    rel_path = os.path.relpath(vis_output_path, config_info.get('base_dir', 'spectrograms'))
+    rel_path = os.path.relpath(vis_output_path, _resolve_base_dir(config_info))
     print(f"🖼️  Saved visualization: {rel_path}")
     return vis_output_path
 
@@ -624,7 +633,7 @@ def _plot_comparison_spectrograms(comparison_data, f, t, titles, config_info, ou
     plt.close()
     
     # Get relative path for display
-    rel_path = os.path.relpath(output_path, config_info.get('base_dir', 'spectrograms'))
+    rel_path = os.path.relpath(output_path, _resolve_base_dir(config_info))
     print(f"🖼️  Saved channel comparison: {rel_path}") 
 
 

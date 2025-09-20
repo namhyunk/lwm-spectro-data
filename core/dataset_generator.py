@@ -22,6 +22,7 @@ from .transmitter import GnuRadioTransmitter
 from .transmitter import Transmitter
 from .spectrogram_utils import process_spectrograms
 from .sionna_channel_coding import SionnaChannelCoding, MCS_TABLE
+from .paths import get_spectrogram_base_dir
 
 # DeepMIMO + NeoRadium integration
 try:
@@ -162,7 +163,7 @@ class DatasetGenerator:
         
         # Create timestamped session folder
         self.session_timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-        self.base_dir = "./spectrograms"  # Default relative path, will be overridden by main script
+        self.base_dir = str(get_spectrogram_base_dir())
         
         # Enhanced sampling strategy configuration
         self.use_position_sampling = True   # Use fixed positions with multiple samples
