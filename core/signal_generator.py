@@ -14,6 +14,7 @@ import os
 from typing import List, Tuple, Dict, Optional
 from pathlib import Path
 import pickle
+from dataclasses import dataclass
 
 # Import actual working modules
 from .transmitter import GnuRadioTransmitter
@@ -21,6 +22,45 @@ from .sionna_channel_coding import SionnaChannelCoding
 from .mcs_configs import MCSManager, get_standard_mcs_dict
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class StandardWaveformConfig:
+    """Waveform parameters that differentiate wireless standards."""
+    sample_rate: float
+    samples_per_symbol: int
+    preamble: np.ndarray
+
+
+def _normalize_sequence(x: np.ndarray) -> np.ndarray:
+    energy = np.mean(np.abs(x) ** 2)
+    if energy == 0:
+        return x.astype(np.complex64)
+    return (x / np.sqrt(energy)).astype(np.complex64)
+
+
+def _generate_wifi_preamble() -> np.ndarray:
+    # Approximate IEEE 802.11 STF + LTF structure for distinctive bursty signature
+    short_pattern = np.array([
+        1 + 1j, 1 + 1j, -1 + 1j, -1 + 1j,
+        1 - 1j, 1 - 1j, -1 - 1j, -1 - 1j,
+        1 + 1j, 1 - 1j, -1 + 1j, -1 - 1j,
+        1 + 1j, -1 + 1j, 1 - 1j, -1 - 1j
+    ], dtype=np.complex128) / np.sqrt(2)
+    stf = np.tile(short_pattern, 10)
+    tone_indices = np.array([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15])
+    ltf_symbol = np.exp(1j * 2 * np.pi * tone_indices / 64)
+    ltf = np.tile(ltf_symbol, 2)
+    return _normalize_sequence(np.concatenate([stf, ltf]))
+
+
+def _generate_zadoff_chu_preamble(root: int, seq_len: int, cp_len: int) -> np.ndarray:
+    n = np.arange(seq_len)
+    zc = np.exp(-1j * np.pi * root * n * (n + 1) / seq_len)
+    cp_repeats = (cp_len // seq_len) + 1
+    cyclic_prefix = np.tile(zc, cp_repeats)[-cp_len:]
+    return _normalize_sequence(np.concatenate([cyclic_prefix, zc]))
+
 
 class SignalGenerator:
     """
@@ -51,6 +91,8 @@ class SignalGenerator:
         
         # Load PRBS data
         self._load_prbs_data()
+        self.samples_per_symbol = 8  # GNU Radio discrete modulators output 8-sample waveforms
+        self.standard_waveform_configs = self._build_standard_waveform_configs()
         
         # Initialize MCS Manager
         self.mcs_manager = MCSManager()
@@ -58,6 +100,7 @@ class SignalGenerator:
         # Set default standard
         self.current_standard = "LTE"  # Default to LTE
         self.mcs_configs = get_standard_mcs_dict(self.current_standard)
+        self.current_waveform_config = self.standard_waveform_configs[self.current_standard]
         
         logger.info(f"🚀 Signal Generator initialized")
         logger.info(f"   Energy normalization: {self.energy_normalization}")
@@ -72,6 +115,7 @@ class SignalGenerator:
         
         self.current_standard = standard
         self.mcs_configs = get_standard_mcs_dict(standard)
+        self.current_waveform_config = self.standard_waveform_configs[standard]
         
         logger.info(f"📡 Standard changed to: {standard}")
         logger.info(f"   Available MCS: {list(self.mcs_configs.keys())}")
@@ -108,10 +152,34 @@ class SignalGenerator:
         try:
             with open(self.prbs_path, 'rb') as f:
                 self.prbs_data = f.read()
-            logger.info(f"✅ Loaded PRBS data: {len(self.prbs_data)} bytes")
+            self.base_prbs_bits = np.unpackbits(np.frombuffer(self.prbs_data, dtype=np.uint8))
+            logger.info(f"✅ Loaded PRBS data: {len(self.prbs_data)} bytes -> {len(self.base_prbs_bits)} bits")
         except Exception as e:
             logger.error(f"❌ Failed to load PRBS data: {e}")
             raise
+
+    def _build_standard_waveform_configs(self) -> Dict[str, StandardWaveformConfig]:
+        return {
+            "WiFi": StandardWaveformConfig(
+                sample_rate=20e6,
+                samples_per_symbol=self.samples_per_symbol,
+                preamble=_generate_wifi_preamble()
+            ),
+            "LTE": StandardWaveformConfig(
+                sample_rate=30.72e6,
+                samples_per_symbol=self.samples_per_symbol,
+                preamble=_generate_zadoff_chu_preamble(root=25, seq_len=127, cp_len=160)
+            ),
+            "5G": StandardWaveformConfig(
+                sample_rate=61.44e6,
+                samples_per_symbol=self.samples_per_symbol,
+                preamble=_generate_zadoff_chu_preamble(root=29, seq_len=127, cp_len=144)
+            ),
+        }
+
+    def _get_prbs_bits(self, count: int) -> np.ndarray:
+        repeats = (count // len(self.base_prbs_bits)) + 1
+        return np.tile(self.base_prbs_bits, repeats)[:count]
     
     def generate_mcs_signals(self, 
                            mcs_name: str,
@@ -142,17 +210,26 @@ class SignalGenerator:
         signals = []
         labels = []
         
-        # Generate base I/Q sequence
+        waveform_config = self.standard_waveform_configs[standard]
+        preamble = waveform_config.preamble
+        preamble_len = len(preamble)
+        if preamble_len >= vec_length:
+            raise ValueError(f"Vector length {vec_length} too short for preamble ({preamble_len} samples)")
+
+        payload_vec_length = vec_length - preamble_len
+
+        # Generate base I/Q sequence (payload only)
         sequence = self._generate_iq_sequence(
             config['modulation'], 
             config['code_rate'],
-            vec_length * (num_signals + 10),  # Extra margin
-            standard
+            payload_vec_length * (num_signals + 10),  # Extra margin for random cropping
+            standard,
+            payload_only=True
         )
         
         # Generate all signals with random start points
         random_signals = self._generate_random_signals(
-            sequence, num_signals, vec_length, mcs_name
+            sequence, num_signals, vec_length, mcs_name, preamble
         )
         signals.extend(random_signals)
         labels.extend([mcs_name] * len(random_signals))
@@ -163,7 +240,7 @@ class SignalGenerator:
         return signals, labels
     
     def _generate_iq_sequence(self, modulation: str, code_rate: float, 
-                            target_length: int, standard: str) -> np.ndarray:
+                            target_length: int, standard: str, payload_only: bool = False) -> np.ndarray:
         """Generate I/Q sequence using GNU Radio and Sionna channel coding."""
         
         logger.info(f"   Generating I/Q sequence: {modulation}, rate={code_rate}")
@@ -178,21 +255,18 @@ class SignalGenerator:
         if mcs_config is None:
             raise ValueError(f"No MCS config found for {modulation} with rate {code_rate}")
         
-        # Calculate bits needed with margin for channel coding
-        # Use much longer sequence for better signal diversity (reduce overlap)
-        final_samples_needed = target_length
-        sequence_length = max(int(final_samples_needed * 1.5), 5000000)  # At least 5M samples
-        
-        # Extract PRBS bits (minimal for fast testing)
-        bits_per_iq = mcs_config["bits_per_symbol"]
-        # Use much smaller bit count for testing
-        test_vec_length = 2048  # Fixed small size for testing
-        source_bits_needed = test_vec_length * bits_per_iq  # Much smaller!
-        
-        bytes_needed = min((source_bits_needed + 7) // 8, len(self.prbs_data))
-        prbs_bytes = np.frombuffer(self.prbs_data[:bytes_needed], dtype=np.uint8)
-        prbs_bits = np.unpackbits(prbs_bytes)
-        
+        waveform_config = self.standard_waveform_configs[standard]
+        preamble_len = len(waveform_config.preamble) if not payload_only else 0
+
+        payload_target = max(target_length, 4096)
+        sequence_length = max(int(payload_target * 2), 500000)
+
+        bits_per_symbol = mcs_config["bits_per_symbol"]
+        symbols_needed = int(np.ceil(sequence_length / waveform_config.samples_per_symbol))
+        source_bits_needed = symbols_needed * bits_per_symbol
+
+        prbs_bits = self._get_prbs_bits(source_bits_needed)
+
         # Use channel coding cache
         cache_key = (standard, modulation, code_rate)
         cache_filename = f"{standard}_{modulation}_rate{float(code_rate):.3f}.pkl".replace("/", "_")
@@ -233,14 +307,8 @@ class SignalGenerator:
         logger.info(f"   ✅ Channel coding completed: {len(prbs_bits)} -> {len(coded_bits)} bits")
         logger.info(f"   Actual code rate: {actual_rate:.3f}")
         
-        # Use tail portion for consistency
-        needed_bits = test_vec_length * bits_per_iq
-        if len(coded_bits) > needed_bits * 5:
-            tail_size = needed_bits * 5
-            bits_to_use = coded_bits[-tail_size:]
-        else:
-            bits_to_use = coded_bits
-        
+        bits_to_use = coded_bits.astype(np.uint8)
+
         # Generate I/Q sequence using GNU Radio transmitter
         logger.info(f"   Starting GNU Radio transmitter...")
         logger.info(f"   Target length: {sequence_length} I/Q samples")
@@ -249,21 +317,25 @@ class SignalGenerator:
         gnu_radio_tx = GnuRadioTransmitter(modulation)
         logger.info(f"   Generating I/Q signal (this may take a moment)...")
         
-        iq_sequence = gnu_radio_tx.generate_signal_from_bits(bits_to_use, sequence_length)
-        
+        iq_sequence = gnu_radio_tx.generate_signal_from_bits(bits_to_use, sequence_length + preamble_len)
+
         if iq_sequence is None or len(iq_sequence) == 0:
             raise RuntimeError(f"GNU Radio transmitter failed for {modulation}")
             
         logger.info(f"   ✅ GNU Radio completed: {len(iq_sequence)} I/Q samples generated")
         
-        # Ensure we have enough samples
-        if len(iq_sequence) < target_length:
-            logger.info(f"   Extending sequence: {len(iq_sequence)} -> {target_length}")
-            # Repeat to get desired length
-            repeat_factor = (target_length // len(iq_sequence)) + 1
-            iq_sequence = np.tile(iq_sequence, repeat_factor)[:target_length]
-        
-        logger.info(f"   Final sequence length: {len(iq_sequence)}")
+        # Drop preamble if payload_only
+        if payload_only and preamble_len > 0:
+            iq_sequence = iq_sequence[preamble_len:]
+
+        required_length = max(sequence_length, payload_target)
+        if len(iq_sequence) < required_length:
+            logger.info(f"   Extending sequence: {len(iq_sequence)} -> {required_length}")
+            repeat_factor = (required_length // len(iq_sequence)) + 1
+            iq_sequence = np.tile(iq_sequence, repeat_factor)
+        iq_sequence = iq_sequence[:required_length]
+
+        logger.info(f"   Final payload sequence length: {len(iq_sequence)}")
         return iq_sequence.astype(np.complex64)
     
 
@@ -272,13 +344,17 @@ class SignalGenerator:
     
     def _generate_random_signals(self, sequence: np.ndarray,
                                num_signals: int, vec_length: int,
-                               mcs_name: str) -> List[np.ndarray]:
+                               mcs_name: str,
+                               preamble: Optional[np.ndarray] = None) -> List[np.ndarray]:
         """Generate signals with random start points."""
         
         signals = []
-        
-        # Use random start points
-        max_start = len(sequence) - vec_length
+        preamble = None if preamble is None else preamble.astype(np.complex64)
+        payload_length = vec_length if preamble is None else vec_length - len(preamble)
+        if payload_length <= 0:
+            raise ValueError("Vector length must be greater than preamble length")
+
+        max_start = len(sequence) - payload_length
         if max_start <= 0:
             raise ValueError("Sequence too short for requested vector length")
         
@@ -300,8 +376,12 @@ class SignalGenerator:
         for i, start_idx in enumerate(start_points):
             if i % 20 == 0:  # Progress update every 20 signals
                 logger.info(f"   Extracting signal {i+1}/{num_signals}...")
-            signal = sequence[start_idx:start_idx + vec_length]
-            signals.append(signal)
+            payload = sequence[start_idx:start_idx + payload_length]
+            if preamble is not None:
+                signal = np.concatenate([preamble, payload])
+            else:
+                signal = payload
+            signals.append(signal.astype(np.complex64))
         
         logger.info(f"   ✅ Extracted {len(signals)} signals with random start points")
         return signals

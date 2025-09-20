@@ -24,6 +24,15 @@ class DopplerProfile:
     max_speed_mps: float
     description: str
 
+
+@dataclass
+class SpectrogramConfig:
+    """Spectrogram generation parameters per wireless standard"""
+    sample_rate: float
+    nperseg: int
+    noverlap: int
+
+
 class ChannelProcessor:
     """Enhanced channel processor with DeepMIMO cache and Neoradium TDL"""
     
@@ -42,7 +51,13 @@ class ChannelProcessor:
             '5G': 3.5e9     # 3.5 GHz
         }
         self.channel_cache = {}
-        
+        self.spectrogram_configs = {
+            'WiFi': SpectrogramConfig(sample_rate=20e6, nperseg=256, noverlap=192),
+            'LTE': SpectrogramConfig(sample_rate=30.72e6, nperseg=384, noverlap=288),
+            '5G': SpectrogramConfig(sample_rate=61.44e6, nperseg=512, noverlap=384),
+            'default': SpectrogramConfig(sample_rate=200e3, nperseg=64, noverlap=16)
+        }
+
         logger.info("🔄 Enhanced Channel Processor initialized")
         logger.info(f"   Cache directory: {cache_dir}")
     
@@ -106,14 +121,17 @@ class ChannelProcessor:
         return rx_signal
     
     def _generate_spectrogram(self, signal: np.ndarray, fft_size: int,
-                            sample_rate: float, target_size: int = 128,
+                            standard: str, target_size: int = 128,
                             apply_enhancement: bool = True) -> np.ndarray:
         """Generate spectrogram (32x32 or 128x128)"""
+
+        config = self.spectrogram_configs.get(standard, self.spectrogram_configs['default'])
+        nperseg = config.nperseg
+        noverlap = config.noverlap
+        hop_length = max(nperseg - noverlap, 1)
         
-        # STFT calculation (optimized for MCS separation with 200kHz sampling)
-        nperseg = 64
-        noverlap = 16
-        hop_length = nperseg - noverlap  # 48
+        if fft_size < nperseg:
+            fft_size = nperseg
         
         # Calculate required signal length for target size
         target_time_frames = target_size
@@ -151,7 +169,14 @@ class ChannelProcessor:
         
         # Extract center frequency bins (target_size × target_size)
         freq_bins = spectrogram.shape[0]
-        center_start = freq_bins // 2 - target_size // 2
+        if freq_bins < target_size:
+            pad_amount = target_size - freq_bins
+            pad_top = pad_amount // 2
+            pad_bottom = pad_amount - pad_top
+            spectrogram = np.pad(spectrogram, ((pad_top, pad_bottom), (0, 0)), mode='constant', constant_values=0.0)
+            freq_bins = spectrogram.shape[0]
+
+        center_start = max(freq_bins // 2 - target_size // 2, 0)
         center_end = center_start + target_size
         spectrogram_cropped = spectrogram[center_start:center_end, :]
         
@@ -200,12 +225,11 @@ def create_multi_city_dataset():
     standards = ["WiFi", "LTE", "5G"]
 
     # Enhancement configuration
-    apply_spectrogram_enhancement = True  # Enable combined enhancement for better MCS separation
+    apply_spectrogram_enhancement = False  # Disable enhancement to preserve absolute SNR information
          # Spectrogram configurations (new_LWM settings)
     square_configs = [
-         (1552, 128, '32x32', {'nperseg': 16, 'noverlap': 12}),
-         (6160, 512, '128x128', {'nperseg': 32, 'noverlap': 24}),  # Commented for fast testing
-     ]
+        (6160, 512, '128x128', {'nperseg': 32, 'noverlap': 24}),
+    ]
     
      # Communication parameters
     #snr_levels = [0]  # Fast testing: only SNR 20dB (uncomment below for full range)
@@ -348,10 +372,12 @@ def create_multi_city_dataset():
                                             else:
                                                 rx_signal = rx_signal_with_margin[-vec_length:]
                                             
-                                            # Generate spectrogram
-                                            target_size = 32 if fft_size == 128 else 128
+                                            # Generate spectrogram (always 128x128)
                                             spectrogram = channel_processor._generate_spectrogram(
-                                                rx_signal, fft_size, 200e3, target_size,  # Changed to 200kHz (new_LWM default)
+                                                rx_signal,
+                                                fft_size,
+                                                assigned_standard,
+                                                target_size=128,
                                                 apply_enhancement=apply_spectrogram_enhancement
                                             )
                                             
@@ -383,6 +409,12 @@ def create_multi_city_dataset():
                                         else:
                                             rate_str = f"rate{config.code_rate:.3f}".replace(".", "-")
                                         
+                                        spectrogram_config = channel_processor.spectrogram_configs.get(
+                                            assigned_standard,
+                                            channel_processor.spectrogram_configs['default']
+                                        )
+                                        window_label = f"win{spectrogram_config.nperseg}_ovlp{spectrogram_config.noverlap}"
+
                                         folder_path = os.path.join(
                                             "./spectrograms",
                                             scenario_name,
@@ -391,7 +423,7 @@ def create_multi_city_dataset():
                                             rate_str,
                                             f"SNR{snr_db}dB",
                                             doppler_profile,
-                                            "win64_ovlp16",
+                                            window_label,
                                             f"{vec_length}samples",
                                             f"{fft_size}FFT",
                                             timestamp,
@@ -400,25 +432,34 @@ def create_multi_city_dataset():
                                         
                                         os.makedirs(folder_path, exist_ok=True)
                                         
+                                        spectrogram_array = np.array(spectrograms, dtype=np.float32)
+                                        stats = {
+                                            'mean': float(np.mean(spectrogram_array)),
+                                            'std': float(np.std(spectrogram_array)),
+                                            'min': float(np.min(spectrogram_array)),
+                                            'max': float(np.max(spectrogram_array))
+                                        }
+
                                         file_data = {
-                                            'spectrograms': np.array(spectrograms),
+                                            'spectrograms': spectrogram_array,
                                             'configuration': {
                                                 'standard': assigned_standard,
                                                 'modulation': config.modulation,
                                                 'code_rate': config.code_rate,
-                                                'channel_coding': f'{assigned_standard} Channel Coding',
-                                                'snr': snr_db,
-                                                'speed': doppler_profile,
-                                                'signal_length': vec_length,
-                                                'fft_size': fft_size,
-                                                'nperseg': 64,
-                                                'noverlap': 16,
-                                                'sample_rate': 1e6,
-                                                'freq_resolution_hz': 1e6 / fft_size,
-                                                'time_resolution_ms': (64 - 16) / 1e6 * 1000,
-                                                'freq_bins': target_size,
-                                                'time_bins': target_size
-                                            }
+                                            'channel_coding': f'{assigned_standard} Channel Coding',
+                                            'snr': snr_db,
+                                            'speed': doppler_profile,
+                                            'signal_length': vec_length,
+                                            'fft_size': fft_size,
+                                            'nperseg': spectrogram_config.nperseg,
+                                            'noverlap': spectrogram_config.noverlap,
+                                            'sample_rate': spectrogram_config.sample_rate,
+                                            'freq_resolution_hz': spectrogram_config.sample_rate / fft_size,
+                                            'time_resolution_ms': (spectrogram_config.nperseg - spectrogram_config.noverlap) / spectrogram_config.sample_rate * 1000,
+                                            'freq_bins': target_size,
+                                            'time_bins': target_size
+                                        },
+                                            'statistics': stats
                                         }
                                         
                                         file_path = os.path.join(folder_path, f"spectrogram_{vec_length}samples_{fft_size}FFT.pkl")
@@ -427,6 +468,24 @@ def create_multi_city_dataset():
                                         
                                         file_size = os.path.getsize(file_path) / (1024*1024)
                                         logger.info(f"            💾 {config.mcs_name} {snr_db}dB {doppler_profile}: {file_size:.1f}MB, {len(spectrograms)} spectrograms")
+
+                                        # Append summary to global SNR log for later normalization use
+                                        log_entry = (
+                                            f"{scenario_name},{assigned_standard},{config.mcs_name},{rate_str},"
+                                            f"{snr_db},{doppler_profile},{len(spectrograms)},"
+                                            f"{stats['mean']:.6f},{stats['std']:.6f},{stats['min']:.6f},{stats['max']:.6f},"
+                                            f"{spectrogram_config.sample_rate:.2f},{spectrogram_config.nperseg},{spectrogram_config.noverlap}\n"
+                                        )
+                                        log_dir = os.path.join("./spectrograms", "logs")
+                                        os.makedirs(log_dir, exist_ok=True)
+                                        log_path = os.path.join(log_dir, "snr_statistics.csv")
+                                        if not os.path.exists(log_path):
+                                            with open(log_path, 'w') as log_file:
+                                                log_file.write(
+                                                    "scenario,standard,mcs,code_rate,snr_db,doppler,num_samples,mean,std,min,max,sample_rate_hz,nperseg,noverlap\n"
+                                                )
+                                        with open(log_path, 'a') as log_file:
+                                            log_file.write(log_entry)
                             
                             # Create result summary
                             result[f"{config.mcs_name}"] = {
