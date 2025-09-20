@@ -62,6 +62,13 @@ def _generate_zadoff_chu_preamble(root: int, seq_len: int, cp_len: int) -> np.nd
     return _normalize_sequence(np.concatenate([cyclic_prefix, zc]))
 
 
+def _ensure_numpy_array(data: np.ndarray) -> np.ndarray:
+    """Return a NumPy array regardless of TensorFlow/array input."""
+    if hasattr(data, "numpy"):
+        data = data.numpy()
+    return np.asarray(data)
+
+
 class SignalGenerator:
     """
     Signal generator using GNU Radio and Sionna channel coding.
@@ -278,6 +285,8 @@ class SignalGenerator:
             try:
                 with open(cache_filepath, 'rb') as f:
                     coded_bits, actual_rate = pickle.load(f)
+                coded_bits = _ensure_numpy_array(coded_bits)
+                actual_rate = float(actual_rate)
                 logger.info(f"   ✅ Loaded cached coding: {len(prbs_bits)} -> {len(coded_bits)} bits")
             except Exception as e:
                 logger.warning(f"⚠️ Cache load failed, generating: {e}")
@@ -295,6 +304,8 @@ class SignalGenerator:
             coded_bits, actual_rate = channel_coder.apply_channel_coding(
                 prbs_bits, standard, modulation, code_rate, seed
             )
+            coded_bits = _ensure_numpy_array(coded_bits)
+            actual_rate = float(actual_rate)
             
             # Save to cache
             try:
