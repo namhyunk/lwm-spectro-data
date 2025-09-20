@@ -122,7 +122,26 @@ class ChannelProcessor:
         
         rx_signal = apply_neoradium_correctly(tdl_channel, tx_signal, snr_db)
         
-        return rx_signal
+        return self._add_awgn_noise(rx_signal, snr_db)
+
+    @staticmethod
+    def _add_awgn_noise(signal: np.ndarray, snr_db: float) -> np.ndarray:
+        """Add complex AWGN to match the desired SNR relative to the signal power."""
+
+        if snr_db is None or np.isinf(snr_db):
+            return signal
+
+        signal_power = np.mean(np.abs(signal) ** 2)
+        if signal_power <= 0:
+            return signal
+
+        noise_power = signal_power / (10 ** (snr_db / 10.0))
+        noise_sigma = np.sqrt(noise_power / 2.0)
+        noise = (np.random.normal(0.0, noise_sigma, signal.shape)
+                 + 1j * np.random.normal(0.0, noise_sigma, signal.shape))
+
+        noisy_signal = signal + noise
+        return noisy_signal.astype(signal.dtype, copy=False)
     
     def _generate_spectrogram(self, signal: np.ndarray, fft_size: int,
                             standard: str, target_size: int = 128,
