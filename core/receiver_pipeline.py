@@ -433,6 +433,9 @@ def create_multi_city_dataset():
                                         os.makedirs(folder_path, exist_ok=True)
                                         
                                         spectrogram_array = np.array(spectrograms, dtype=np.float32)
+                                        # Derive final spectrogram dimensions directly from the array
+                                        freq_bins = int(spectrogram_array.shape[1]) if spectrogram_array.ndim >= 2 else 0
+                                        time_bins = int(spectrogram_array.shape[2]) if spectrogram_array.ndim >= 3 else freq_bins
                                         stats = {
                                             'mean': float(np.mean(spectrogram_array)),
                                             'std': float(np.std(spectrogram_array)),
@@ -456,8 +459,8 @@ def create_multi_city_dataset():
                                             'sample_rate': spectrogram_config.sample_rate,
                                             'freq_resolution_hz': spectrogram_config.sample_rate / fft_size,
                                             'time_resolution_ms': (spectrogram_config.nperseg - spectrogram_config.noverlap) / spectrogram_config.sample_rate * 1000,
-                                            'freq_bins': target_size,
-                                            'time_bins': target_size
+                                            'freq_bins': freq_bins,
+                                            'time_bins': time_bins
                                         },
                                             'statistics': stats
                                         }
