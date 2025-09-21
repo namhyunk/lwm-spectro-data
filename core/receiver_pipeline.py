@@ -86,8 +86,16 @@ class ChannelProcessor:
         
         return samples
     
-    def apply_neoradium_channel_with_cache(self, tx_signal: np.ndarray, channel_sample: Any,
-                                          standard: str, doppler_profile: str, snr_db: float, noise_seed: int = None) -> np.ndarray:
+    def apply_neoradium_channel_with_cache(
+        self,
+        tx_signal: np.ndarray,
+        channel_sample: Any,
+        standard: str,
+        doppler_profile: str,
+        snr_db: float,
+        noise_seed: int | None = None,
+        add_awgn_noise: bool = True,
+    ) -> np.ndarray:
         """Apply Neoradium TDL channel using DeepMIMO cache data (no fallback)"""
         
         # Use ls_data's own neoradium integration
@@ -121,15 +129,20 @@ class ChannelProcessor:
             np.random.seed(noise_seed)
         
         rx_signal = apply_neoradium_correctly(tdl_channel, tx_signal, snr_db)
-        
-        return self._add_awgn_noise(rx_signal, snr_db)
+
+        if add_awgn_noise and snr_db is not None and not np.isinf(snr_db):
+            return self._add_awgn_noise(rx_signal, snr_db, noise_seed)
+
+        return np.asarray(rx_signal, dtype=np.complex64)
 
     @staticmethod
-    def _add_awgn_noise(signal: np.ndarray, snr_db: float) -> np.ndarray:
+    def _add_awgn_noise(signal: np.ndarray, snr_db: float, noise_seed: int | None = None) -> np.ndarray:
         """Add complex AWGN to match the desired SNR relative to the signal power."""
 
         if snr_db is None or np.isinf(snr_db):
             return signal
+
+        rng = np.random.default_rng(noise_seed)
 
         signal_power = np.mean(np.abs(signal) ** 2)
         if signal_power <= 0:
@@ -137,8 +150,8 @@ class ChannelProcessor:
 
         noise_power = signal_power / (10 ** (snr_db / 10.0))
         noise_sigma = np.sqrt(noise_power / 2.0)
-        noise = (np.random.normal(0.0, noise_sigma, signal.shape)
-                 + 1j * np.random.normal(0.0, noise_sigma, signal.shape))
+        noise = (rng.normal(0.0, noise_sigma, signal.shape)
+                 + 1j * rng.normal(0.0, noise_sigma, signal.shape))
 
         noisy_signal = signal + noise
         return noisy_signal.astype(signal.dtype, copy=False)
