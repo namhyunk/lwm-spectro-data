@@ -90,7 +90,9 @@ def main() -> None:
                         help='Absolute path, relative path, or tokens (e.g., WiFi BPSK rate1-2 SNR5dB static).')
     parser.add_argument('--index', type=int, default=0, help='Sample index inside pickle (default: 0).')
     parser.add_argument('--average', action='store_true', help='Plot the mean over all samples instead of a single index.')
-    parser.add_argument('--save', type=Path, help='If set, save the figure to this path instead of opening a window.')
+    parser.add_argument('--save', type=Path,
+                        help='Optional output path. Defaults to current directory with an auto-generated filename.')
+    parser.add_argument('--no-show', action='store_true', help='Skip opening an interactive window (image is still saved).')
     args = parser.parse_args()
 
     base_dir = resolve_base_dir()
@@ -121,10 +123,16 @@ def main() -> None:
     plt.xlabel(xlabel)
     plt.ylabel(ylabel)
 
-    if args.save:
-        args.save.parent.mkdir(parents=True, exist_ok=True)
-        plt.savefig(args.save, dpi=200)
+    if args.save is not None:
+        out_path = args.save
     else:
+        safe_label = meta['label'].replace(' ', '_')
+        out_name = f"plot_{pkl_path.stem}_{safe_label}.png"
+        out_path = Path.cwd() / out_name
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    plt.savefig(out_path, dpi=200)
+
+    if not args.no_show:
         plt.show()
 
 
