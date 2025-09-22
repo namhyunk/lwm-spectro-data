@@ -267,11 +267,11 @@ class ChannelProcessor:
         if np.isclose(orig_sr, target_sr):
             return signal
 
-        frac = Fraction(target_sr, orig_sr).limit_denominator(1000)
-        if frac.numerator == frac.denominator:
+        ratio = Fraction.from_float(float(target_sr) / float(orig_sr)).limit_denominator(1000)
+        if ratio.numerator == ratio.denominator:
             return signal
 
-        resampled = resample_poly(signal, frac.numerator, frac.denominator)
+        resampled = resample_poly(signal, ratio.numerator, ratio.denominator)
         return resampled.astype(np.complex64, copy=False)
 
     def _apply_combined_enhancement(self, spectrogram: np.ndarray) -> np.ndarray:
