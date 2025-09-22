@@ -33,14 +33,30 @@ def resolve_base_dir() -> Path:
     return Path.cwd()
 
 
-def locate_target(route_str: str, base_dir: Path) -> Path:
-    candidate = Path(route_str)
-    if candidate.exists():
-        return candidate.resolve()
-    candidate = (base_dir / route_str).resolve()
-    if candidate.exists():
-        return candidate
-    raise FileNotFoundError(f"Could not resolve path: {route_str}")
+def detect_existing(route: Path, base_dir: Path) -> Path | None:
+    if route.is_absolute() and route.exists():
+        return route.resolve()
+    rel_candidate = (base_dir / route).resolve()
+    if rel_candidate.exists():
+        return rel_candidate
+    return None
+
+
+def tokens_to_path(tokens: list[str], base_dir: Path) -> Path:
+    if not tokens:
+        raise ValueError('At least one token or path fragment is required')
+    candidate = Path(*tokens)
+    existing = detect_existing(candidate, base_dir)
+    if existing is not None:
+        return existing
+    current = base_dir
+    for tok in tokens:
+        matches = sorted(current.glob(f'**/{tok}'))
+        matches = [m for m in matches if m.is_dir()]
+        if not matches:
+            raise FileNotFoundError(f'Cannot match token "{tok}" under {current}')
+        current = matches[-1]
+    return current
 
 
 def find_pickle(path: Path) -> Path:
@@ -70,14 +86,15 @@ def load_spectrogram(path: Path, index: int, average: bool) -> tuple[np.ndarray,
 
 def main() -> None:
     parser = argparse.ArgumentParser(description='Plot spectrogram pickle outputs from ls_data.')
-    parser.add_argument('--route', required=True, help='Absolute or relative path to file/folder.')
+    parser.add_argument('--route', nargs='+', required=True,
+                        help='Absolute path, relative path, or tokens (e.g., WiFi BPSK rate1-2 SNR5dB static).')
     parser.add_argument('--index', type=int, default=0, help='Sample index inside pickle (default: 0).')
     parser.add_argument('--average', action='store_true', help='Plot the mean over all samples instead of a single index.')
     parser.add_argument('--save', type=Path, help='If set, save the figure to this path instead of opening a window.')
     args = parser.parse_args()
 
     base_dir = resolve_base_dir()
-    target_path = locate_target(args.route, base_dir)
+    target_path = tokens_to_path(args.route, base_dir)
     pkl_path = find_pickle(target_path)
 
     img, meta = load_spectrogram(pkl_path, args.index, args.average)
