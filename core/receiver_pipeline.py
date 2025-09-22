@@ -13,6 +13,9 @@ import pickle
 import random
 from typing import List, Dict, Optional, Tuple, Any
 from dataclasses import dataclass
+from fractions import Fraction
+
+from scipy.signal import resample_poly
 
 from .paths import get_spectrogram_base_dir
 
@@ -55,12 +58,24 @@ class ChannelProcessor:
             '5G': 3.5e9     # 3.5 GHz
         }
         self.channel_cache = {}
-        self.spectrogram_configs = {
-            'WiFi': SpectrogramConfig(sample_rate=20e6, nperseg=256, noverlap=192),
-            'LTE': SpectrogramConfig(sample_rate=30.72e6, nperseg=384, noverlap=288),
-            '5G': SpectrogramConfig(sample_rate=61.44e6, nperseg=512, noverlap=384),
-            'default': SpectrogramConfig(sample_rate=200e3, nperseg=64, noverlap=16)
+        self.original_sample_rates = {
+            'WiFi': 20e6,
+            'LTE': 30.72e6,
+            '5G': 61.44e6
         }
+        self.common_spectrogram_config = SpectrogramConfig(
+            sample_rate=30.72e6,
+            nperseg=384,
+            noverlap=288
+        )
+        self.spectrogram_configs = {
+            'WiFi': self.common_spectrogram_config,
+            'LTE': self.common_spectrogram_config,
+            '5G': self.common_spectrogram_config,
+            'default': self.common_spectrogram_config
+        }
+        # Optional override: set to a float to keep noise fixed and scale the signal instead
+        self.target_noise_power: float | None = None
 
         logger.info("🔄 Enhanced Channel Processor initialized")
         logger.info(f"   Cache directory: {cache_dir}")
@@ -131,19 +146,39 @@ class ChannelProcessor:
         rx_signal = apply_neoradium_correctly(tdl_channel, tx_signal, snr_db)
 
         if add_awgn_noise and snr_db is not None and not np.isinf(snr_db):
-            return self._add_awgn_noise(rx_signal, snr_db, noise_seed)
+            target_noise_power = getattr(self, 'target_noise_power', None)
+            return self._apply_snr(rx_signal, snr_db, noise_seed, target_noise_power)
 
         return np.asarray(rx_signal, dtype=np.complex64)
 
     @staticmethod
-    def _add_awgn_noise(signal: np.ndarray, snr_db: float, noise_seed: int | None = None) -> np.ndarray:
-        """Add complex AWGN to match the desired SNR relative to the signal power."""
+    def _apply_snr(signal: np.ndarray, snr_db: float, noise_seed: int | None = None,
+                   target_noise_power: float | None = None) -> np.ndarray:
+        """Adjust signal amplitude (or noise) so that SNR matches the desired value.
+
+        Default behaviour keeps noise fixed at the provided power (or 1.0 if None)
+        and scales the signal. If `target_noise_power` is None, the function falls back
+        to the legacy behaviour of adjusting noise variance.
+        """
 
         if snr_db is None or np.isinf(snr_db):
             return signal
 
-        rng = np.random.default_rng(noise_seed)
+        if target_noise_power is not None:
+            # Scale the signal to reach the desired SNR with fixed-noise power
+            signal_power = np.mean(np.abs(signal) ** 2)
+            if signal_power <= 0:
+                return signal
 
+            desired_signal_power = target_noise_power * (10 ** (snr_db / 10.0))
+            if desired_signal_power <= 0:
+                return signal
+
+            scale = np.sqrt(desired_signal_power / signal_power)
+            return (signal * scale).astype(signal.dtype, copy=False)
+
+        # Legacy path: adjust noise variance to reach target SNR
+        rng = np.random.default_rng(noise_seed)
         signal_power = np.mean(np.abs(signal) ** 2)
         if signal_power <= 0:
             return signal
@@ -152,9 +187,7 @@ class ChannelProcessor:
         noise_sigma = np.sqrt(noise_power / 2.0)
         noise = (rng.normal(0.0, noise_sigma, signal.shape)
                  + 1j * rng.normal(0.0, noise_sigma, signal.shape))
-
-        noisy_signal = signal + noise
-        return noisy_signal.astype(signal.dtype, copy=False)
+        return (signal + noise).astype(signal.dtype, copy=False)
     
     def _generate_spectrogram(self, signal: np.ndarray, fft_size: int,
                             standard: str, target_size: int = 128,
@@ -165,7 +198,10 @@ class ChannelProcessor:
         nperseg = config.nperseg
         noverlap = config.noverlap
         hop_length = max(nperseg - noverlap, 1)
-        
+
+        # Resample to the common sample rate if needed
+        signal = self._resample_to_common(signal, standard)
+
         if fft_size < nperseg:
             fft_size = nperseg
         
@@ -224,6 +260,19 @@ class ChannelProcessor:
             spectrogram_db = self._apply_combined_enhancement(spectrogram_db)
 
         return spectrogram_db
+
+    def _resample_to_common(self, signal: np.ndarray, standard: str) -> np.ndarray:
+        target_sr = self.common_spectrogram_config.sample_rate
+        orig_sr = self.original_sample_rates.get(standard, target_sr)
+        if np.isclose(orig_sr, target_sr):
+            return signal
+
+        frac = Fraction(target_sr, orig_sr).limit_denominator(1000)
+        if frac.numerator == frac.denominator:
+            return signal
+
+        resampled = resample_poly(signal, frac.numerator, frac.denominator)
+        return resampled.astype(np.complex64, copy=False)
 
     def _apply_combined_enhancement(self, spectrogram: np.ndarray) -> np.ndarray:
         """Apply combined signal enhancement for improved MCS separation"""

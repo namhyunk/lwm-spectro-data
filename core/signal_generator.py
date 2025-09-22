@@ -30,6 +30,7 @@ class StandardWaveformConfig:
     sample_rate: float
     samples_per_symbol: int
     preamble: np.ndarray
+    preamble_scale: float = 1.0
 
 
 def _normalize_sequence(x: np.ndarray) -> np.ndarray:
@@ -166,21 +167,25 @@ class SignalGenerator:
             raise
 
     def _build_standard_waveform_configs(self) -> Dict[str, StandardWaveformConfig]:
+        default_scale = 0.5
         return {
             "WiFi": StandardWaveformConfig(
                 sample_rate=20e6,
                 samples_per_symbol=self.samples_per_symbol,
-                preamble=_generate_wifi_preamble()
+                preamble=_generate_wifi_preamble(),
+                preamble_scale=default_scale
             ),
             "LTE": StandardWaveformConfig(
                 sample_rate=30.72e6,
                 samples_per_symbol=self.samples_per_symbol,
-                preamble=_generate_zadoff_chu_preamble(root=25, seq_len=127, cp_len=160)
+                preamble=_generate_zadoff_chu_preamble(root=25, seq_len=127, cp_len=160),
+                preamble_scale=default_scale
             ),
             "5G": StandardWaveformConfig(
                 sample_rate=61.44e6,
                 samples_per_symbol=self.samples_per_symbol,
-                preamble=_generate_zadoff_chu_preamble(root=29, seq_len=127, cp_len=144)
+                preamble=_generate_zadoff_chu_preamble(root=29, seq_len=127, cp_len=144),
+                preamble_scale=default_scale
             ),
         }
 
@@ -218,7 +223,9 @@ class SignalGenerator:
         labels = []
         
         waveform_config = self.standard_waveform_configs[standard]
-        preamble = waveform_config.preamble
+        preamble = waveform_config.preamble.astype(np.complex64)
+        if waveform_config.preamble_scale != 1.0:
+            preamble *= waveform_config.preamble_scale
         preamble_len = len(preamble)
         if preamble_len >= vec_length:
             raise ValueError(f"Vector length {vec_length} too short for preamble ({preamble_len} samples)")
