@@ -314,7 +314,6 @@ def create_multi_city_dataset():
     # Configuration: All scenarios with all standards
      #scenarios = ["city_1_losangeles"]  # Fast testing: single city (uncomment below for multi-city)
     scenarios = ["city_0_newyork", "city_1_losangeles", "city_2_chicago", "city_3_houston", "city_4_phoenix"]  # Full multi-city for production
-    # standards = ["LTE"]
     standards = ["WiFi", "LTE", "5G"]
 
     # Enhancement configuration
@@ -454,7 +453,7 @@ def create_multi_city_dataset():
                                                 signal_with_margin = np.tile(tx_signal, (total_needed // len(tx_signal)) + 1)[:total_needed]
                                             
                                             # Apply Neoradium TDL channel with consistent noise seed
-                                            noise_seed = hash((scenario_name, assigned_standard, config.mcs_name, snr_db, doppler_profile, sample_idx)) % (2**32)
+                                            noise_seed = hash((scenario_name, assigned_standard, config.mcs_name, sample_idx)) % (2**32)
                                             rx_signal_with_margin = channel_processor.apply_neoradium_channel_with_cache(
                                                 signal_with_margin, channel_sample, assigned_standard, doppler_profile, snr_db, noise_seed
                                             )
