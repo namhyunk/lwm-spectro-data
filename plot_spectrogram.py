@@ -102,8 +102,8 @@ def main() -> None:
 
     img, meta = load_spectrogram(pkl_path, args.index, args.average)
 
-    # Convert to dBm assuming input is linear power in Watts
-    img_dbm = 10 * np.log10(np.maximum(img, 1e-20) / 1e-3)
+    # Values already in dBm (10*log10(P[W]/1 mW))
+    img_dbm = np.asarray(img, dtype=np.float64)
 
     freq_res = meta.get('freq_resolution_hz')
     time_res = meta.get('time_resolution_ms')
