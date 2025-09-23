@@ -63,8 +63,9 @@ class ChannelProcessor:
             'LTE': 30.72e6,
             '5G': 61.44e6
         }
+        self.common_sample_rate = 30.72e6
         self.common_spectrogram_config = SpectrogramConfig(
-            sample_rate=30.72e6,
+            sample_rate=self.common_sample_rate,
             nperseg=384,
             noverlap=288
         )
@@ -74,8 +75,11 @@ class ChannelProcessor:
             '5G': self.common_spectrogram_config,
             'default': self.common_spectrogram_config
         }
-        # Optional override: set to a float to keep noise fixed and scale the signal instead
-        self.target_noise_power: float | None = None
+        # Thermal noise floor estimation: N = kT (≈ -174 dBm/Hz) × bandwidth.
+        thermal_noise_density_w = 10 ** ((-174.0 - 30.0) / 10.0)  # Convert dBm/Hz to W/Hz
+        # Effective baseband bandwidth equals quarter of the sample rate (we keep FFT/4 bins).
+        self.effective_bandwidth_hz = self.common_sample_rate / 4.0
+        self.target_noise_power: float = thermal_noise_density_w * self.effective_bandwidth_hz
 
         logger.info("🔄 Enhanced Channel Processor initialized")
         logger.info(f"   Cache directory: {cache_dir}")
@@ -165,7 +169,6 @@ class ChannelProcessor:
             return signal
 
         if target_noise_power is not None:
-            # Scale the signal to reach the desired SNR with fixed-noise power
             signal_power = np.mean(np.abs(signal) ** 2)
             if signal_power <= 0:
                 return signal
@@ -174,8 +177,13 @@ class ChannelProcessor:
             if desired_signal_power <= 0:
                 return signal
 
-            scale = np.sqrt(desired_signal_power / signal_power)
-            return (signal * scale).astype(signal.dtype, copy=False)
+            scaled_signal = signal * np.sqrt(desired_signal_power / signal_power)
+
+            rng = np.random.default_rng(noise_seed)
+            noise_sigma = np.sqrt(target_noise_power / 2.0)
+            noise = (rng.normal(0.0, noise_sigma, scaled_signal.shape)
+                     + 1j * rng.normal(0.0, noise_sigma, scaled_signal.shape))
+            return (scaled_signal + noise).astype(signal.dtype, copy=False)
 
         # Legacy path: adjust noise variance to reach target SNR
         rng = np.random.default_rng(noise_seed)

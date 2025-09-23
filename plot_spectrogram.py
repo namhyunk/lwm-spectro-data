@@ -10,6 +10,7 @@ import pickle
 
 import matplotlib.pyplot as plt
 import numpy as np
+from fractions import Fraction
 
 try:
     from core.paths import get_spectrogram_base_dir
@@ -126,8 +127,34 @@ def main() -> None:
     if args.save is not None:
         out_path = args.save
     else:
-        safe_label = meta['label'].replace(' ', '_')
-        out_name = f"plot_{pkl_path.stem}_{safe_label}.png"
+        def sanitize(token: str) -> str:
+            return token.replace(' ', '_').replace('/', '_')
+
+        tokens = [pkl_path.stem]
+        for key in ("standard", "modulation"):
+            value = meta.get(key)
+            if value:
+                tokens.append(str(value))
+
+        code_rate = meta.get('code_rate')
+        if isinstance(code_rate, (int, float)):
+            try:
+                frac = Fraction(code_rate).limit_denominator(16)
+                tokens.append(f'rate{frac.numerator}-{frac.denominator}')
+            except Exception:
+                tokens.append(f'rate{code_rate}')
+
+        snr_val = meta.get('snr')
+        if isinstance(snr_val, (int, float)):
+            snr_display = int(round(snr_val)) if abs(snr_val - round(snr_val)) < 1e-6 else snr_val
+            tokens.append(f'SNR{snr_display}dB')
+
+        speed = meta.get('speed') or meta.get('speed_name')
+        if speed:
+            tokens.append(str(speed))
+
+        tokens.append(meta['label'])
+        out_name = '_'.join(sanitize(str(tok)) for tok in tokens) + '.png'
         out_path = Path.cwd() / out_name
     out_path.parent.mkdir(parents=True, exist_ok=True)
     plt.savefig(out_path, dpi=200)
