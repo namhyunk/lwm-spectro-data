@@ -123,7 +123,7 @@ def main() -> None:
         times = [0, hop * width]
         freqs = [-(height // 2) * freq_res, (height - height // 2) * freq_res]
         extent = [times[0] * 1e6, times[1] * 1e6, freqs[0] / 1e6, freqs[1] / 1e6]
-    im = plt.imshow(img_dbm, aspect='auto', origin='lower', cmap='magma', extent=extent)
+    im = plt.imshow(img_dbm, aspect='auto', origin='lower', cmap='viridis', extent=extent)
     plt.colorbar(im, fraction=0.046, pad=0.04, label='Power (dBm)')
 
     title_tokens = []

@@ -22,7 +22,7 @@ def get_spectrogram_base_dir() -> Path:
     if env_path:
         return Path(env_path).expanduser()
 
-    d_drive_candidate = Path("/mnt/d/Namhyun/data")
+    d_drive_candidate = Path("/mnt/d/Namhyun/lwm_data")
     if d_drive_candidate.parent.exists():
         return d_drive_candidate
 
