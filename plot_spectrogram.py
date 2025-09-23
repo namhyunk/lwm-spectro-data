@@ -102,25 +102,57 @@ def main() -> None:
 
     img, meta = load_spectrogram(pkl_path, args.index, args.average)
 
+    # Convert to dBm assuming input is linear power in Watts
+    img_dbm = 10 * np.log10(np.maximum(img, 1e-20) / 1e-3)
+
     freq_res = meta.get('freq_resolution_hz')
     time_res = meta.get('time_resolution_ms')
+    sample_rate = meta.get('sample_rate')
+    nperseg = meta.get('nperseg')
+    noverlap = meta.get('noverlap')
+    hop = None
+    if isinstance(nperseg, (int, float)) and isinstance(noverlap, (int, float)) and isinstance(sample_rate, (int, float)) and sample_rate > 0:
+        hop_samples = max(int(nperseg - noverlap), 1)
+        hop = hop_samples / sample_rate
     snr = meta.get('snr')
 
     plt.figure(figsize=(6.4, 5.4))
-    im = plt.imshow(img, aspect='auto', origin='lower', cmap='magma')
-    plt.colorbar(im, fraction=0.046, pad=0.04, label='dB')
+    extent = None
+    if hop is not None and isinstance(freq_res, (int, float)):
+        height, width = img_dbm.shape
+        times = [0, hop * width]
+        freqs = [-(height // 2) * freq_res, (height - height // 2) * freq_res]
+        extent = [times[0], times[1], freqs[0] / 1e6, freqs[1] / 1e6]
+    im = plt.imshow(img_dbm, aspect='auto', origin='lower', cmap='magma', extent=extent)
+    plt.colorbar(im, fraction=0.046, pad=0.04, label='Power (dBm)')
 
-    title_parts = [pkl_path.stem, meta['label']]
-    if snr is not None:
-        title_parts.append(f'SNR {snr} dB')
-    plt.title(' | '.join(title_parts))
+    title_tokens = []
+    if meta.get('standard'):
+        title_tokens.append(str(meta['standard']))
+    if meta.get('modulation'):
+        title_tokens.append(str(meta['modulation']))
+    code_rate = meta.get('code_rate')
+    if isinstance(code_rate, (int, float)):
+        try:
+            frac = Fraction(code_rate).limit_denominator(16)
+            title_tokens.append(f'rate {frac.numerator}/{frac.denominator}')
+        except Exception:
+            title_tokens.append(f'rate {code_rate}')
+    if isinstance(snr, (int, float)):
+        snr_display = int(round(snr)) if abs(snr - round(snr)) < 1e-6 else snr
+        title_tokens.append(f'SNR {snr_display} dB')
+    plt.title(' | '.join(title_tokens) if title_tokens else pkl_path.stem)
 
-    xlabel = 'Time bins'
-    if isinstance(time_res, (int, float)):
-        xlabel += f' (~{time_res:.3f} ms hop)'
-    ylabel = 'Frequency bins'
-    if isinstance(freq_res, (int, float)):
-        ylabel += f' (~{freq_res/1e3:.1f} kHz/bin)'
+    if extent is not None:
+        xlabel = 'Time (s)'
+        ylabel = 'Frequency (MHz)'
+    else:
+        xlabel = 'Time bins'
+        if isinstance(time_res, (int, float)):
+            xlabel += f' (~{time_res:.3f} ms hop)'
+        ylabel = 'Frequency bins'
+        if isinstance(freq_res, (int, float)):
+            ylabel += f' (~{freq_res/1e3:.1f} kHz/bin)'
     plt.xlabel(xlabel)
     plt.ylabel(ylabel)
 
