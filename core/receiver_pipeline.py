@@ -226,7 +226,7 @@ class ChannelProcessor:
         
         # STFT computation
         num_frames = target_time_frames
-        spectrogram = np.zeros((fft_size//2 + 1, num_frames))
+        spectrogram = np.zeros((fft_size, num_frames))
         
         for i in range(num_frames):
             start_idx = i * hop_length
@@ -242,9 +242,9 @@ class ChannelProcessor:
             if len(windowed) < fft_size:
                 windowed = np.pad(windowed, (0, fft_size - len(windowed)))
             
-            # FFT
-            fft_result = np.fft.fft(windowed)
-            power_spectrum = np.abs(fft_result[:fft_size//2 + 1])**2
+            # FFT (full spectrum) and shift DC to center
+            fft_result = np.fft.fft(windowed, n=fft_size)
+            power_spectrum = np.abs(np.fft.fftshift(fft_result))**2
             spectrogram[:, i] = power_spectrum
         
         # Extract center frequency bins (target_size × target_size)
