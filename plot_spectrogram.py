@@ -122,7 +122,7 @@ def main() -> None:
         height, width = img_dbm.shape
         times = [0, hop * width]
         freqs = [-(height // 2) * freq_res, (height - height // 2) * freq_res]
-        extent = [times[0], times[1], freqs[0] / 1e6, freqs[1] / 1e6]
+        extent = [times[0] * 1e6, times[1] * 1e6, freqs[0] / 1e6, freqs[1] / 1e6]
     im = plt.imshow(img_dbm, aspect='auto', origin='lower', cmap='magma', extent=extent)
     plt.colorbar(im, fraction=0.046, pad=0.04, label='Power (dBm)')
 
@@ -141,10 +141,13 @@ def main() -> None:
     if isinstance(snr, (int, float)):
         snr_display = int(round(snr)) if abs(snr - round(snr)) < 1e-6 else snr
         title_tokens.append(f'SNR {snr_display} dB')
+    speed = meta.get('speed') or meta.get('speed_name')
+    if speed:
+        title_tokens.append(str(speed))
     plt.title(' | '.join(title_tokens) if title_tokens else pkl_path.stem)
 
     if extent is not None:
-        xlabel = 'Time (s)'
+        xlabel = 'Time (µs)'
         ylabel = 'Frequency (MHz)'
     else:
         xlabel = 'Time bins'
