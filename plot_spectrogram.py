@@ -60,6 +60,32 @@ def tokens_to_path(tokens: list[str], base_dir: Path) -> Path:
     return current
 
 
+def resolve_city_dirs(city_ids: list[int], base_dir: Path) -> list[Path]:
+    roots: list[Path] = []
+    for cid in city_ids:
+        pattern = f'city_{cid}_*'
+        matches = sorted(p for p in base_dir.glob(pattern) if p.is_dir())
+        if not matches:
+            raise FileNotFoundError(f'No directory matching {pattern} under {base_dir}')
+        roots.extend(matches)
+    return roots
+
+
+def is_within(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def extract_city_token(path: Path) -> str | None:
+    for part in path.resolve().parts:
+        if part.startswith('city_'):
+            return part
+    return None
+
+
 def find_pickle(path: Path) -> Path:
     if path.is_file():
         return path
@@ -85,10 +111,35 @@ def load_spectrogram(path: Path, index: int, average: bool) -> tuple[np.ndarray,
     return img, cfg | {'label': label}
 
 
+def resolve_route(tokens: list[str], base_dir: Path, city_dirs: list[Path]) -> Path:
+    base_candidate: Path | None = None
+    try:
+        base_candidate = tokens_to_path(tokens, base_dir)
+    except (FileNotFoundError, ValueError):
+        base_candidate = None
+
+    if city_dirs:
+        if base_candidate is not None and any(is_within(base_candidate, city) for city in city_dirs):
+            return base_candidate
+        for root in city_dirs:
+            try:
+                return tokens_to_path(tokens, root)
+            except (FileNotFoundError, ValueError):
+                continue
+        raise FileNotFoundError('Failed to resolve route within the selected city directories.')
+
+    if base_candidate is not None:
+        return base_candidate
+
+    raise FileNotFoundError('Failed to resolve route within the base directory.')
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description='Plot spectrogram pickle outputs from ls_data.')
     parser.add_argument('--route', nargs='+', required=True,
                         help='Absolute path, relative path, or tokens (e.g., WiFi BPSK rate1-2 SNR5dB static).')
+    parser.add_argument('--city', type=int, nargs='+',
+                        help='City indices to search (e.g., --city 0 1). Defaults to searching the entire base directory.')
     parser.add_argument('--index', type=int, default=0, help='Sample index inside pickle (default: 0).')
     parser.add_argument('--average', action='store_true', help='Plot the mean over all samples instead of a single index.')
     parser.add_argument('--save', type=Path,
@@ -97,8 +148,27 @@ def main() -> None:
     args = parser.parse_args()
 
     base_dir = resolve_base_dir()
-    target_path = tokens_to_path(args.route, base_dir)
-    pkl_path = find_pickle(target_path)
+    city_dirs: list[Path] = []
+    if args.city:
+        try:
+            city_dirs = resolve_city_dirs(args.city, base_dir)
+        except FileNotFoundError as err:
+            print(err, file=sys.stderr)
+            sys.exit(1)
+
+    try:
+        target_path = resolve_route(args.route, base_dir, city_dirs)
+    except FileNotFoundError as err:
+        print(err, file=sys.stderr)
+        sys.exit(1)
+
+    try:
+        pkl_path = find_pickle(target_path)
+    except FileNotFoundError as err:
+        print(err, file=sys.stderr)
+        sys.exit(1)
+
+    city_token = extract_city_token(pkl_path)
 
     img, meta = load_spectrogram(pkl_path, args.index, args.average)
 
@@ -127,6 +197,8 @@ def main() -> None:
     plt.colorbar(im, fraction=0.046, pad=0.04, label='Power (dBm)')
 
     title_tokens = []
+    if city_token:
+        title_tokens.append(city_token.replace('_', ' '))
     if meta.get('standard'):
         title_tokens.append(str(meta['standard']))
     if meta.get('modulation'):
@@ -166,6 +238,8 @@ def main() -> None:
             return token.replace(' ', '_').replace('/', '_')
 
         tokens = [pkl_path.stem]
+        if city_token:
+            tokens.append(city_token)
         for key in ("standard", "modulation"):
             value = meta.get(key)
             if value:
