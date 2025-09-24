@@ -86,6 +86,16 @@ def extract_city_token(path: Path) -> str | None:
     return None
 
 
+def format_city_token(city_token: str) -> str:
+    parts = city_token.split('_')
+    if len(parts) >= 3 and parts[0].lower() == 'city':
+        prefix = parts[0].capitalize()
+        identifier = parts[1]
+        remainder = ' '.join(p.capitalize() for p in parts[2:])
+        return ' '.join(part for part in (prefix, identifier, remainder) if part)
+    return city_token.replace('_', ' ').title()
+
+
 def find_pickle(path: Path) -> Path:
     if path.is_file():
         return path
@@ -198,7 +208,8 @@ def main() -> None:
 
     title_tokens = []
     if city_token:
-        title_tokens.append(city_token.replace('_', ' '))
+        city_display = format_city_token(city_token)
+        title_tokens.append(city_display)
     if meta.get('standard'):
         title_tokens.append(str(meta['standard']))
     if meta.get('modulation'):
