@@ -136,7 +136,7 @@ class ChannelProcessor:
         if effective_scenario is None:
             effective_scenario = getattr(channel_sample, 'scenario', None)
         if effective_scenario is None:
-            effective_scenario = "city_1_losangeles"
+            raise ValueError('Scenario name is required to apply NeoRadium channels')
 
         tdl_channel, channel_info = channel_gen.get_enhanced_channel(
             standard=standard,
