@@ -112,11 +112,12 @@ class ChannelProcessor:
         standard: str,
         doppler_profile: str,
         snr_db: float,
+        scenario_name: str | None = None,
         noise_seed: int | None = None,
         add_awgn_noise: bool = True,
     ) -> np.ndarray:
         """Apply Neoradium TDL channel using DeepMIMO cache data (no fallback)"""
-        
+
         # Use ls_data's own neoradium integration
         from .deepmimo_neoradium_integration import ChannelGenerator, apply_neoradium_correctly
         
@@ -131,11 +132,17 @@ class ChannelProcessor:
         channel_gen = ChannelGenerator()
         sample_index = getattr(channel_sample, 'index', 0)
         
+        effective_scenario = scenario_name
+        if effective_scenario is None:
+            effective_scenario = getattr(channel_sample, 'scenario', None)
+        if effective_scenario is None:
+            effective_scenario = "city_1_losangeles"
+
         tdl_channel, channel_info = channel_gen.get_enhanced_channel(
             standard=standard,
             frequency_hz=frequency_hz,
             sample_index=sample_index,
-            scenario_name="city_1_losangeles",
+            scenario_name=effective_scenario,
             speed_mps=speed_mps
         )
         
@@ -455,7 +462,13 @@ def create_multi_city_dataset():
                                             # Apply Neoradium TDL channel with consistent noise seed
                                             noise_seed = hash((scenario_name, assigned_standard, config.mcs_name, sample_idx)) % (2**32)
                                             rx_signal_with_margin = channel_processor.apply_neoradium_channel_with_cache(
-                                                signal_with_margin, channel_sample, assigned_standard, doppler_profile, snr_db, noise_seed
+                                                signal_with_margin,
+                                                channel_sample,
+                                                assigned_standard,
+                                                doppler_profile,
+                                                snr_db,
+                                                scenario_name=scenario_name,
+                                                noise_seed=noise_seed,
                                             )
                                             
                                             # Remove margin and use stabilized signal

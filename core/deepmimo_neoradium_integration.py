@@ -71,6 +71,7 @@ class ChannelSample:
     aod_theta: np.ndarray                # Elevation angles of departure (degrees)
     phases: np.ndarray                   # Path phases in radians
     bounce_positions: Optional[np.ndarray] = None  # Scattering point positions
+    scenario: Optional[str] = None                 # Originating DeepMIMO scenario
     
     @property
     def delay_spread_ns(self) -> float:
@@ -424,7 +425,8 @@ class DeepMIMOChannelExtractor:
                                 aod_phi=aod_phi,
                                 aod_theta=aod_theta,
                                 phases=phases,
-                                bounce_positions=bounce_pos
+                                bounce_positions=bounce_pos,
+                                scenario=scenario_name,
                             )
                             
                             all_samples.append(sample)
@@ -990,7 +992,8 @@ class ChannelSystem:
                 aoa_theta=np.array([90.0, 85.0, 95.0]),
                 aod_phi=np.array([0.0, -45.0, 30.0]),
                 aod_theta=np.array([90.0, 85.0, 95.0]),
-                phases=np.array([0.0, np.pi/4, np.pi/2])
+                phases=np.array([0.0, np.pi/4, np.pi/2]),
+                scenario=scenario_name,
             )
             for idx in position_indices:
                 result[idx] = dummy_sample
