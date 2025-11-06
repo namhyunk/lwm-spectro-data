@@ -1,0 +1,11 @@
+Pipeline Demo Results
+===================================================
+
+Timestamp: 20251102_105654
+City: city_0_newyork
+Standard: LTE
+MCS: QPSK_333
+
+Generated 9 spectrograms
+SNR levels: [0, 10, 20]
+Doppler profiles: ['pedestrian', 'static', 'vehicular']
