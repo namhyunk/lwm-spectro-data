@@ -5,7 +5,33 @@ Standard-compliant channel coding using Sionna library
 """
 
 import numpy as np
+import os
+import glob
+
+# ====== GPU Configuration ======
+# Set up CUDA library paths before importing TensorFlow
+cuda_lib_dirs = glob.glob(os.path.expanduser('~/miniforge3/lib/python*/site-packages/nvidia/*/lib'))
+if cuda_lib_dirs:
+    cuda_lib_path = ':'.join(cuda_lib_dirs)
+    current_ld_path = os.environ.get('LD_LIBRARY_PATH', '')
+    os.environ['LD_LIBRARY_PATH'] = cuda_lib_path + (':' + current_ld_path if current_ld_path else '')
+
+# Suppress TensorFlow verbose logging
+os.environ['TF_CPP_MIN_LOG_LEVEL'] = '1'
+
 import tensorflow as tf
+
+# Configure TensorFlow to allow GPU memory growth (prevents OOM errors)
+gpus = tf.config.list_physical_devices('GPU')
+if gpus:
+    try:
+        for gpu in gpus:
+            tf.config.experimental.set_memory_growth(gpu, True)
+        print(f"✅ Sionna Channel Coding: {len(gpus)} GPU(s) configured")
+    except RuntimeError as e:
+        print(f"⚠️ GPU configuration warning: {e}")
+else:
+    print("ℹ️ Sionna Channel Coding: Running on CPU (no GPU detected)")
 
 # Import Sionna channel coding modules
 try:

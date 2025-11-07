@@ -129,6 +129,6 @@ temp_*
 *_temp
 .tmp
 
-
-!deepmimo_cache/
-!deepmimo_cache/**
+# DeepMIMO cache (large pickle files)
+deepmimo_cache/
+channel_coding_cache/

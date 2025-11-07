@@ -109,11 +109,18 @@ class GnuRadioTransmitter:
             # 🔑 KEY: Use the exact RadioML pipeline
             tb = gr.top_block()
             
-            # 1. Source from packed bytes
-            src = blocks.vector_source_b(packed_bytes.tolist(), False)
+            # 1. Verify we have enough bytes for target_length samples
+            samples_per_symbol = 8  # GNU Radio discrete modulators output 8-sample waveforms
+            bits_per_symbol = {'BPSK': 1, 'QPSK': 2, 'QAM16': 4, 'QAM64': 6, 'QAM256': 8}.get(self.modulation, 2)
+            bytes_needed = int(np.ceil(target_length / samples_per_symbol * bits_per_symbol / 8))
             
-            # 2. Unpack bytes to bits (this is the KEY missing piece!)
-            unpacker = blocks.packed_to_unpacked_bb(1, gr.GR_LSB_FIRST)
+            if len(packed_bytes) < bytes_needed:
+                logger.warning(f"   ⚠️ Only {len(packed_bytes)} bytes available, but need {bytes_needed} for {target_length} samples")
+                logger.warning(f"   Using repeat=True to ensure continuous signal generation")
+            
+            # 2. Unpack bytes to symbol indices (bits_per_symbol bits at a time)
+            # QPSK: 2 bits/symbol, QAM16: 4 bits/symbol, QAM64: 6 bits/symbol
+            unpacker = blocks.packed_to_unpacked_bb(bits_per_symbol, gr.GR_LSB_FIRST)
             
             # 3. Get the appropriate transmitter (same as original RadioML)
             discrete_transmitters = transmitters.transmitters["discrete"]
@@ -124,11 +131,22 @@ class GnuRadioTransmitter:
             mod = transmitter_class()
             logger.info(f"Using transmitter: {transmitter_class.modname}")
             
-            # 4. Sink to collect output
+            # 4. Always use repeat=True to ensure continuous signal generation
+            # This prevents Q component from becoming constant when data runs out
+            # Use head block to limit output to prevent infinite loops
+            head_samples = int(target_length * 1.1)  # 10% margin
+            head_block = blocks.head(gr.sizeof_gr_complex, head_samples)
+            
+            # 5. Create source with repeat=True for continuous signal
+            src = blocks.vector_source_b(packed_bytes.tolist(), True)
+            
+            # 6. Sink to collect output
             snk = blocks.vector_sink_c()
             
-            # 5. Connect the pipeline: bytes → unpacker → transmitter → sink
-            tb.connect(src, unpacker, mod, snk)
+            # 7. Connect the pipeline: bytes → unpacker → transmitter → head → sink
+            tb.connect(src, unpacker, mod, head_block, snk)
+            
+            # 8. Run flowgraph
             tb.run()
             
             # Get output
@@ -147,7 +165,9 @@ class GnuRadioTransmitter:
             if len(raw_output) >= target_length:
                 return raw_output[:target_length]
             else:
-                # Repeat signal to reach target length (instead of padding with zeros)
+                # This shouldn't happen if we have enough data or repeat=True
+                logger.warning(f"   Generated {len(raw_output)} samples, but need {target_length}")
+                logger.warning(f"   Repeating signal to reach target length")
                 repeat_factor = (target_length // len(raw_output)) + 1
                 repeated_output = np.tile(raw_output, repeat_factor)
                 return repeated_output[:target_length]
@@ -183,22 +203,27 @@ class GnuRadioTransmitter:
             # Create flowgraph with unpacker
             tb = gr.top_block()
             
-            # Source from packed bytes
-            src = blocks.vector_source_b(packed_bytes.tolist(), False)
+            # Source from packed bytes (repeat=True to ensure continuous signal)
+            src = blocks.vector_source_b(packed_bytes.tolist(), True)
             
-            # Unpack to get individual bits (LSB first to match packing)
-            unpacker = blocks.packed_to_unpacked_bb(1, gr.GR_LSB_FIRST)
+            # Unpack to symbol indices (bits_per_symbol bits at a time)
+            bits_per_symbol = {'BPSK': 1, 'QPSK': 2, 'QAM16': 4, 'QAM64': 6, 'QAM256': 8}.get(self.modulation, 2)
+            unpacker = blocks.packed_to_unpacked_bb(bits_per_symbol, gr.GR_LSB_FIRST)
             
             # Get transmitter
             discrete_transmitters = transmitters.transmitters["discrete"]
             transmitter_class = discrete_transmitters[self.transmitter_index]
             mod = transmitter_class()
             
+            # Head block to limit output samples (prevent infinite generation)
+            head_samples = int(target_length * 1.1)  # 10% margin
+            head_block = blocks.head(gr.sizeof_gr_complex, head_samples)
+            
             # Sink
             snk = blocks.vector_sink_c()
             
-            # Connect: packed bytes -> unpacker -> transmitter -> sink
-            tb.connect(src, unpacker, mod, snk)
+            # Connect: packed bytes -> unpacker -> transmitter -> head -> sink
+            tb.connect(src, unpacker, mod, head_block, snk)
             tb.run()
             
             # Get output

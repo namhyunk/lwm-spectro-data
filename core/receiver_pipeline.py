@@ -95,6 +95,17 @@ class ChannelProcessor:
         if not os.path.exists(cache_file):
                 raise FileNotFoundError(f"Channel data not found for city: {city_name}")
         
+        # Check if file is a Git LFS pointer (not actual pickle file)
+        with open(cache_file, 'rb') as check_f:
+            first_line = check_f.readline().decode('utf-8', errors='ignore')
+            if first_line.startswith('version https://git-lfs.github.com'):
+                raise FileNotFoundError(
+                    f"Channel data file is a Git LFS pointer. Please run:\n"
+                    f"  cd {os.path.dirname(os.path.abspath(cache_file))}\n"
+                    f"  git lfs pull\n"
+                    f"to download the actual pickle files."
+                )
+        
         logger.info(f"📂 Loading channel data: {os.path.basename(cache_file)}")
         
         with open(cache_file, 'rb') as f:

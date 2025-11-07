@@ -275,9 +275,27 @@ class SignalGenerator:
         payload_target = max(target_length, 4096)
         sequence_length = max(int(payload_target * 2), 500000)
 
+        # Calculate required coded bits for target_length (with margin)
         bits_per_symbol = mcs_config["bits_per_symbol"]
-        symbols_needed = int(np.ceil(sequence_length / waveform_config.samples_per_symbol))
-        source_bits_needed = symbols_needed * bits_per_symbol
+        samples_per_symbol = waveform_config.samples_per_symbol
+        
+        # Calculate how many coded bits we need for target_length samples
+        # Add 20% margin to ensure we have enough
+        symbols_needed = int(np.ceil(sequence_length / samples_per_symbol)) * 1.2
+        coded_bits_needed = int(symbols_needed * bits_per_symbol)
+        
+        # Calculate source bits needed (accounting for code rate)
+        # Use a conservative estimate: code_rate typically makes coded_bits larger
+        # For rate 1/3, coded_bits = source_bits * 3, so source_bits = coded_bits / 3
+        # Add extra margin to ensure we have enough after coding
+        estimated_code_rate = code_rate if code_rate > 0 else 0.5
+        source_bits_needed = int(coded_bits_needed / estimated_code_rate * 1.5)  # 50% extra margin
+        
+        logger.info(f"   Calculating bit requirements:")
+        logger.info(f"   • Target samples: {sequence_length}")
+        logger.info(f"   • Symbols needed: {symbols_needed:.0f}")
+        logger.info(f"   • Coded bits needed: {coded_bits_needed}")
+        logger.info(f"   • Source bits needed: {source_bits_needed}")
 
         prbs_bits = self._get_prbs_bits(source_bits_needed)
 
@@ -287,23 +305,24 @@ class SignalGenerator:
         cache_filepath = os.path.join("./channel_coding_cache", cache_filename)
         
         # Check cache
+        cached_bits = None
         if os.path.exists(cache_filepath):
             logger.info(f"💾 Loading channel coding from cache: {cache_filename}")
             try:
                 with open(cache_filepath, 'rb') as f:
-                    coded_bits, actual_rate = pickle.load(f)
-                coded_bits = _ensure_numpy_array(coded_bits)
-                actual_rate = float(actual_rate)
-                logger.info(f"   ✅ Loaded cached coding: {len(prbs_bits)} -> {len(coded_bits)} bits")
+                    cached_bits, cached_rate = pickle.load(f)
+                cached_bits = _ensure_numpy_array(cached_bits)
+                cached_rate = float(cached_rate)
+                logger.info(f"   ✅ Loaded cached coding: {len(cached_bits)} bits (rate: {cached_rate:.3f})")
             except Exception as e:
                 logger.warning(f"⚠️ Cache load failed, generating: {e}")
-                # Fall through to generation
-                coded_bits = None
-        else:
-            coded_bits = None
+                cached_bits = None
         
-        # Generate if not in cache
-        if coded_bits is None:
+        # Generate if not in cache or if cached bits are insufficient
+        if cached_bits is None or len(cached_bits) < coded_bits_needed:
+            if cached_bits is not None:
+                logger.info(f"   ⚠️ Cached bits ({len(cached_bits)}) insufficient, generating more...")
+            
             logger.info(f"🔐 Applying channel coding at rate {float(code_rate):.3f} to {len(prbs_bits)} bits...")
             channel_coder = SionnaChannelCoding()
             seed = hash((standard, modulation, str(code_rate))) % (2**32)
@@ -322,6 +341,16 @@ class SignalGenerator:
                 logger.info(f"💾 Cached channel coding: {cache_filename}")
             except Exception as e:
                 logger.warning(f"⚠️ Cache save failed: {e}")
+        else:
+            # Use cached bits
+            coded_bits = cached_bits
+            actual_rate = cached_rate
+        
+        # Verify we have enough coded bits
+        if len(coded_bits) < coded_bits_needed:
+            logger.warning(f"   ⚠️ Generated {len(coded_bits)} coded bits, but need {coded_bits_needed}")
+            logger.warning(f"   Will use available bits (signal may be shorter than requested)")
+        
         logger.info(f"   ✅ Channel coding completed: {len(prbs_bits)} -> {len(coded_bits)} bits")
         logger.info(f"   Actual code rate: {actual_rate:.3f}")
         

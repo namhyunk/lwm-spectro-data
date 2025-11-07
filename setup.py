@@ -4,6 +4,7 @@ Setup script for LS Data package
 """
 
 from setuptools import setup, find_packages
+from setuptools.command.install import install
 from pathlib import Path
 
 # Read README for long description
@@ -26,6 +27,23 @@ requirements = [
     "pandas>=1.3.0",
     "seaborn>=0.11.0"
 ]
+
+class PostInstallCommand(install):
+    """Post-installation hook to check for GNU Radio."""
+    def run(self):
+        install.run(self)
+        # Check if GNU Radio is available
+        try:
+            import gnuradio
+            print("✅ GNU Radio is already installed")
+        except ImportError:
+            print("\n" + "="*70)
+            print("⚠️  GNU Radio not found!")
+            print("="*70)
+            print("GNU Radio is required for signal generation.")
+            print("Please install it using conda:")
+            print("  conda install -c conda-forge gnuradio")
+            print("="*70 + "\n")
 
 # Optional dependencies
 extras_require = {
@@ -59,6 +77,9 @@ setup(
     long_description_content_type="text/markdown",
     url="https://github.com/your-org/ls_data",
     packages=find_packages(),
+    cmdclass={
+        'install': PostInstallCommand,
+    },
     classifiers=[
         "Development Status :: 4 - Beta",
         "Intended Audience :: Science/Research",

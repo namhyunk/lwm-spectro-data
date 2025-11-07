@@ -24,9 +24,20 @@ A complete, standalone pipeline for generating high-quality wireless communicati
 ## 🚀 Quick Start
 
 ### Prerequisites
+
+**Required packages:**
 ```bash
-conda activate lwm  # or your environment with TensorFlow, GNU Radio, Sionna
+# Activate your conda environment
+conda activate lwm  # or your environment name
+
+# Install GNU Radio (required for signal generation)
+conda install -c conda-forge gnuradio
+
+# Install other dependencies via pip
+pip install -e .
 ```
+
+**Note:** GNU Radio must be installed via conda, as it's not available on PyPI. The package will check for GNU Radio during installation and provide instructions if it's missing.
 
 ### Basic Usage
 ```bash
