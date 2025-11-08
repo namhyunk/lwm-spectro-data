@@ -7,7 +7,7 @@ name = "ls-data-pipeline"
 version = "0.1.0"
 description = "CPU-friendly dataset generation pipeline for WiFi/LTE/5G spectrograms"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = "~=3.11.0"
 license = {text = "MIT"}
 authors = [
     {name = "Namhyun Kim", email = "namhyun.kim@asu.edu"},
@@ -17,6 +17,7 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
     "Topic :: Scientific/Engineering :: Information Analysis",
     "Topic :: Communications",
 ]
