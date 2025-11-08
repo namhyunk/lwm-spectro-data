@@ -58,37 +58,87 @@ else
 fi
 
 # Step 4: Install system dependencies
-echo -e "\n${YELLOW}[4/5] Installing system dependencies...${NC}"
+echo -e "\n${YELLOW}[4/7] Installing system dependencies...${NC}"
 apt-get update -qq
 apt-get install -y pkg-config libopenblas-dev
 echo -e "${GREEN}✓ System dependencies installed${NC}"
 
-# Step 5: Install the package in development mode
-echo -e "\n${YELLOW}[5/5] Installing LS Data package...${NC}"
+# Step 5: Create conda environment
+echo -e "\n${YELLOW}[5/7] Creating conda environment 'lwm'...${NC}"
+ENV_NAME="lwm"
+
+# Check if environment already exists
+if conda env list | grep -q "^${ENV_NAME} "; then
+    echo -e "${YELLOW}Environment '${ENV_NAME}' already exists. Removing it...${NC}"
+    conda env remove -n "${ENV_NAME}" -y
+fi
+
+# Create new environment with Python 3.11
+echo "Creating new environment with Python 3.11..."
+conda create -n "${ENV_NAME}" python=3.11 -y --override-channels -c conda-forge
+echo -e "${GREEN}✓ Environment '${ENV_NAME}' created${NC}"
+
+# Step 6: Install scientific packages in lwm environment
+echo -e "\n${YELLOW}[6/8] Installing scientific packages in '${ENV_NAME}' environment...${NC}"
+conda install -n "${ENV_NAME}" -y --override-channels -c conda-forge \
+    numpy=1.26.4 scipy=1.13.0 matplotlib=3.8.3 scikit-learn=1.4.1 \
+    h5py=3.10.0 pandas=2.2.1 seaborn=0.13.2 pyyaml=6.0.1 tqdm=4.66.2
+echo -e "${GREEN}✓ Scientific packages installed${NC}"
+
+# Step 7: Install GNU Radio (required for signal generation)
+echo -e "\n${YELLOW}[7/11] Installing GNU Radio in '${ENV_NAME}' environment...${NC}"
+conda install -n "${ENV_NAME}" -y --override-channels -c conda-forge gnuradio
+echo -e "${GREEN}✓ GNU Radio installed${NC}"
+
+# Step 8: Install Jupyter and IPython kernel
+echo -e "\n${YELLOW}[8/11] Installing Jupyter and IPython kernel...${NC}"
+conda install -n "${ENV_NAME}" -y --override-channels -c conda-forge ipykernel jupyter
+echo -e "${GREEN}✓ Jupyter and IPython kernel installed${NC}"
+
+# Step 9: Register kernel with Jupyter
+echo -e "\n${YELLOW}[9/11] Registering kernel with Jupyter...${NC}"
+source "${MINICONDA_DIR}/etc/profile.d/conda.sh"
+conda activate "${ENV_NAME}"
+python -m ipykernel install --user --name "${ENV_NAME}" --display-name "Python (${ENV_NAME})"
+echo -e "${GREEN}✓ Kernel registered as 'Python (${ENV_NAME})'${NC}"
+
+# Step 10: Install PyTorch with CUDA support
+echo -e "\n${YELLOW}[10/11] Installing PyTorch 2.8.0 with CUDA 12.8...${NC}"
+pip install --no-cache-dir torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 \
+    --index-url https://download.pytorch.org/whl/cu128
+echo -e "${GREEN}✓ PyTorch 2.8.0 with CUDA 12.8 installed${NC}"
+
+# Step 11: Install TensorFlow
+echo -e "\n${YELLOW}[11/11] Installing TensorFlow 2.18.0...${NC}"
+pip install --no-cache-dir tensorflow==2.18.0
+echo -e "${GREEN}✓ TensorFlow 2.18.0 installed${NC}"
+
+# Step 12: Install the package in development mode
+echo -e "\n${YELLOW}[12/12] Installing LS Data package in '${ENV_NAME}' environment...${NC}"
 cd "$INSTALL_DIR/ls_data"
 
-# Install Python 3.11 and scientific dependencies with conda first (faster and more reliable)
-echo "Installing Python 3.11 and scientific packages with conda..."
-conda install -y --override-channels -c conda-forge python=3.11 numpy scipy matplotlib scikit-learn h5py pandas seaborn pyyaml tqdm
-
-# Install GNU Radio (required for signal generation)
-echo "Installing GNU Radio..."
-conda install -y --override-channels -c conda-forge gnuradio
-
-# Install the package in editable mode
+# Install the package in editable mode (no heavy dependencies)
 echo "Installing ls-data in development mode..."
-pip install -e .
+pip install -e . --no-deps
+
+# Install additional packages with exact versions
+echo "Installing additional signal processing packages..."
+pip install --no-cache-dir \
+    scikit-commpy==0.8.0 \
+    deepmimo==4.0.0b10
 
 echo -e "\n${GREEN}=========================================="
 echo "✓ Installation completed successfully!"
 echo "==========================================${NC}"
 echo ""
-echo "To activate conda in your current shell, run:"
+echo "To use the installed package, activate the conda environment:"
+echo -e "  ${YELLOW}conda activate ${ENV_NAME}${NC}"
+echo ""
+echo "To activate conda in your current shell (if not already done):"
 echo "  source ~/.bashrc"
 echo ""
-echo "Or start a new terminal session."
-echo ""
 echo "To verify installation, run:"
+echo "  conda activate ${ENV_NAME}"
 echo "  python -c 'import ls_data; print(ls_data.__file__)'"
 echo ""
 
