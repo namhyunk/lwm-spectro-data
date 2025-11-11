@@ -78,12 +78,14 @@ echo "Creating new environment with Python 3.11..."
 conda create -n "${ENV_NAME}" python=3.11 -y --override-channels -c conda-forge
 echo -e "${GREEN}✓ Environment '${ENV_NAME}' created${NC}"
 
-# Step 6: Install scientific packages in lwm environment
-echo -e "\n${YELLOW}[6/8] Installing scientific packages in '${ENV_NAME}' environment...${NC}"
+# Step 6: Install base scientific packages in lwm environment
+# Note: scipy and matplotlib versions are managed by pip (see pyproject.toml)
+# to ensure compatibility with Sionna 1.2.1 (requires scipy>=1.14.1, matplotlib>=3.10)
+echo -e "\n${YELLOW}[6/8] Installing base scientific packages in '${ENV_NAME}' environment...${NC}"
 conda install -n "${ENV_NAME}" -y --override-channels -c conda-forge \
-    numpy=1.26.4 scipy=1.13.0 matplotlib=3.8.3 scikit-learn=1.4.1 \
-    h5py=3.10.0 pandas=2.2.1 seaborn=0.13.2 pyyaml=6.0.1 tqdm=4.66.2
-echo -e "${GREEN}✓ Scientific packages installed${NC}"
+    numpy=1.26.4 scikit-learn=1.4.1 h5py=3.10.0 pandas=2.2.1 tqdm=4.66.2
+echo -e "${GREEN}✓ Base scientific packages installed${NC}"
+echo -e "${YELLOW}Note: scipy, matplotlib, seaborn, pyyaml will be installed via pip for version compatibility${NC}"
 
 # Step 7: Install GNU Radio (required for signal generation)
 echo -e "\n${YELLOW}[7/11] Installing GNU Radio in '${ENV_NAME}' environment...${NC}"
@@ -114,18 +116,12 @@ pip install --no-cache-dir tensorflow==2.18.0
 echo -e "${GREEN}✓ TensorFlow 2.18.0 installed${NC}"
 
 # Step 12: Install the package in development mode
-echo -e "\n${YELLOW}[12/12] Installing LS Data package in '${ENV_NAME}' environment...${NC}"
+echo -e "\n${YELLOW}[12/12] Installing LS Data package and dependencies...${NC}"
 cd "$INSTALL_DIR/ls_data"
 
-# Install the package in editable mode (no heavy dependencies)
-echo "Installing ls-data in development mode..."
-pip install -e . --no-deps
-
-# Install additional packages with exact versions
-echo "Installing additional signal processing packages..."
-pip install --no-cache-dir \
-    scikit-commpy==0.8.0 \
-    deepmimo==4.0.0b10
+# Install the package in editable mode with all dependencies
+echo "Installing ls-data in development mode with all dependencies..."
+pip install -e .
 
 echo -e "\n${GREEN}=========================================="
 echo "✓ Installation completed successfully!"

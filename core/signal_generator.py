@@ -273,7 +273,7 @@ class SignalGenerator:
         preamble_len = len(waveform_config.preamble) if not payload_only else 0
 
         payload_target = max(target_length, 4096)
-        sequence_length = max(int(payload_target * 2), 500000)
+        sequence_length = max(int(payload_target * 2), 10000)  # Reduced from 500000 to 10000
 
         # Calculate required coded bits for target_length (with margin)
         bits_per_symbol = mcs_config["bits_per_symbol"]

@@ -23,30 +23,30 @@ classifiers = [
 ]
 
 dependencies = [
-    # Core scientific packages - exact versions for faster install
+    # Core scientific packages
     "numpy==1.26.4",
-    "scipy==1.13.0",
+    "scipy>=1.14.1",  # Updated for Sionna 1.2.1 compatibility
     "pandas==2.2.1",
     "scikit-learn==1.4.1.post1",
-    "matplotlib==3.8.3",
-    "seaborn==0.13.2",
-    "tqdm==4.66.2",
-    "h5py==3.10.0",
-    "pyyaml==6.0.1",
+    "matplotlib>=3.10",  # Updated for Sionna 1.2.1 compatibility
+    "seaborn>=0.13.2",
+    "tqdm>=4.66.2",
+    "h5py>=3.10.0",
+    "pyyaml>=6.0.1",
+    # ML frameworks (installed via install.sh)
+    # torch and tensorflow are installed separately for GPU support
+    # Signal processing libraries
+    "sionna==1.2.1",
+    "scikit-commpy==0.8.0",
+    "deepmimo==4.0.0b10",
+    "neoradium @ git+https://github.com/InterDigitalInc/NeoRadium.git@v0.2.0",
 ]
 
 [project.optional-dependencies]
-# Heavy ML frameworks - exact versions, install separately if needed
+# Development tools
 ml = [
-    # These should be installed via conda for better dependency management:
-    # conda install pytorch torchvision torchaudio cpuonly -c pytorch
-    # conda install tensorflow
-]
-
-# Advanced signal processing - exact versions, install separately if needed
-advanced = [
-    # These should be installed separately:
-    # pip install sionna==1.2.1 scikit-commpy==0.8.0 deepmimo==4.0.0b10
+    # PyTorch and TensorFlow are installed via install.sh for GPU support
+    # See install.sh for exact versions
 ]
 
 dev = [
