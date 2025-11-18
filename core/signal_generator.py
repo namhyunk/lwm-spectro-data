@@ -167,7 +167,11 @@ class SignalGenerator:
             raise
 
     def _build_standard_waveform_configs(self) -> Dict[str, StandardWaveformConfig]:
-        default_scale = 0.5
+        # Standard-compliant preamble power (0 dB relative to data)
+        # IEEE 802.11: STF/LTF at same power as data
+        # 3GPP LTE (TS 36.211): PSS/SSS at 0 dB
+        # 3GPP 5G NR (TS 38.211): PSS/SSS at 0 dB
+        default_scale = 1.0  # Standard-compliant: same power as data
         return {
             "WiFi": StandardWaveformConfig(
                 sample_rate=20e6,
@@ -498,14 +502,13 @@ class SignalGenerator:
         return metrics
 
 def main():
-    """Example usage of ImprovedSignalGenerator."""
+    """Example usage of SignalGenerator."""
     
     logging.basicConfig(level=logging.INFO)
     
     # Initialize generator
-    generator = ImprovedSignalGenerator(
+    generator = SignalGenerator(
         energy_normalization=False,  # Keep energy differences!
-        diversity_ratio=0.3,         # 30% diverse, 70% fixed
         seed=42
     )
     
