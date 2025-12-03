@@ -90,6 +90,31 @@ EOF
     fi
 }
 
+configure_bashrc() {
+    info "Configuring .bashrc to initialize conda automatically..."
+    
+    local bashrc="${HOME}/.bashrc"
+    local conda_init="# Initialize conda
+if [ -f ~/miniconda3/etc/profile.d/conda.sh ]; then
+    source ~/miniconda3/etc/profile.d/conda.sh
+elif [ -f ~/miniforge3/etc/profile.d/conda.sh ]; then
+    source ~/miniforge3/etc/profile.d/conda.sh
+elif [ -f \"\${CONDA_BASE}/etc/profile.d/conda.sh\" ]; then
+    source \"\${CONDA_BASE}/etc/profile.d/conda.sh\"
+fi"
+    
+    # Check if conda initialization already exists
+    if grep -q "Initialize conda" "${bashrc}" 2>/dev/null; then
+        info "Conda initialization already present in .bashrc; skipping"
+        return
+    fi
+    
+    # Append conda initialization to .bashrc
+    echo "" >> "${bashrc}"
+    echo "${conda_init}" >> "${bashrc}"
+    info "Added conda initialization to .bashrc"
+}
+
 create_env() {
     if conda env list | awk '{print $1}' | grep -qx "${ENV_NAME}"; then
         if [ "${FORCE_RECREATE}" = "1" ]; then
@@ -141,10 +166,12 @@ main() {
     info "Starting LS Data installation"
     ensure_conda
     configure_channels
+    configure_bashrc
     create_env
     install_python_stack
     info "Done. Activate the environment with: conda activate ${ENV_NAME}"
     info "If you need GPU-specific TensorFlow or different PyTorch wheels, adjust TF_PKG/TORCH_INDEX variables."
+    info "Note: You may need to run 'source ~/.bashrc' or open a new terminal for conda to be available."
 }
 
 main "$@"
