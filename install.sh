@@ -71,12 +71,14 @@ configure_channels() {
     conda config --remove channels defaults >/dev/null 2>&1 || true
     conda config --remove channels https://repo.anaconda.com/pkgs/main >/dev/null 2>&1 || true
     conda config --remove channels https://repo.anaconda.com/pkgs/r >/dev/null 2>&1 || true
+    conda config --remove-key default_channels >/dev/null 2>&1 || true
+    conda config --set default_channels "https://conda.anaconda.org/conda-forge" >/dev/null
     conda config --add channels conda-forge >/dev/null
     conda config --set channel_priority strict >/dev/null
 
     if ! command -v mamba >/dev/null 2>&1; then
         info "Installing mamba into base environment for faster solves..."
-        conda install -n base -y -c conda-forge mamba >/dev/null
+        conda install --override-channels -n base -y -c conda-forge mamba >/dev/null
     else
         info "mamba already present; skipping install"
     fi
@@ -94,11 +96,11 @@ create_env() {
 
     if ! conda env list | awk '{print $1}' | grep -qx "${ENV_NAME}"; then
         info "Creating conda environment ${ENV_NAME}..."
-        conda create -n "${ENV_NAME}" -y "python=${PYTHON_VERSION}" pip
+        conda create --override-channels -c conda-forge -n "${ENV_NAME}" -y "python=${PYTHON_VERSION}" pip
     fi
 
     info "Installing base packages and GNU Radio via conda..."
-    conda install -n "${ENV_NAME}" -y \
+    conda install --override-channels -c conda-forge -n "${ENV_NAME}" -y \
         numpy=1.26.4 scikit-learn=1.4.1 h5py=3.10.0 pandas=2.2.1 tqdm=4.66.2 \
         pkg-config libopenblas gnuradio
 }
