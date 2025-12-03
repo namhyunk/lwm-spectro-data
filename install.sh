@@ -32,6 +32,9 @@ TORCH_VERSION="${TORCH_VERSION:-2.2.2}"
 TORCHVISION_VERSION="${TORCHVISION_VERSION:-0.17.2}"
 TORCHAUDIO_VERSION="${TORCHAUDIO_VERSION:-2.2.2}"
 TORCH_INDEX="${TORCH_INDEX:-https://download.pytorch.org/whl/cu121}"
+INSTALL_CUDA="${INSTALL_CUDA:-1}"
+CUDA_VERSION="${CUDA_VERSION:-12.2}"
+CUDNN_PKG="${CUDNN_PKG:-nvidia-cudnn-cu12==9.1.0.70}"
 
 GREEN="$(printf '\033[0;32m')" || true
 YELLOW="$(printf '\033[1;33m')" || true
@@ -97,8 +100,6 @@ configure_bashrc() {
     local conda_init="# Initialize conda
 if [ -f ~/miniconda3/etc/profile.d/conda.sh ]; then
     source ~/miniconda3/etc/profile.d/conda.sh
-elif [ -f ~/miniforge3/etc/profile.d/conda.sh ]; then
-    source ~/miniforge3/etc/profile.d/conda.sh
 elif [ -f \"\${CONDA_BASE}/etc/profile.d/conda.sh\" ]; then
     source \"\${CONDA_BASE}/etc/profile.d/conda.sh\"
 fi"
@@ -113,6 +114,26 @@ fi"
     echo "" >> "${bashrc}"
     echo "${conda_init}" >> "${bashrc}"
     info "Added conda initialization to .bashrc"
+}
+
+add_cuda_path_exports() {
+    local bashrc="${HOME}/.bashrc"
+    local marker="# LS Data CUDA paths"
+    local cuda_home="${MINICONDA_DIR}/envs/${ENV_NAME}"
+
+    if grep -q "${marker}" "${bashrc}" 2>/dev/null; then
+        info "CUDA path exports already present in .bashrc; skipping"
+        return
+    fi
+
+    {
+        echo ""
+        echo "${marker}"
+        echo "export CUDA_HOME=\"${cuda_home}\""
+        echo "export LD_LIBRARY_PATH=\"${cuda_home}/lib:\${LD_LIBRARY_PATH}\""
+    } >> "${bashrc}"
+
+    info "Added CUDA library path exports to .bashrc"
 }
 
 create_env() {
@@ -146,6 +167,18 @@ install_python_stack() {
 
     info "Installing TensorFlow (${TF_PKG})..."
     pip install --no-cache-dir "${TF_PKG}"
+
+    if [ "${INSTALL_CUDA}" = "1" ]; then
+        info "Installing CUDA toolkit ${CUDA_VERSION} via conda..."
+        conda install --override-channels -c nvidia -n "${ENV_NAME}" -y "cuda-toolkit=${CUDA_VERSION}"
+
+        info "Installing cuDNN package (${CUDNN_PKG}) via pip..."
+        pip install --no-cache-dir "${CUDNN_PKG}"
+
+        add_cuda_path_exports
+    else
+        warn "Skipping CUDA/cuDNN installation (set INSTALL_CUDA=1 to enable)"
+    fi
 
     if [ "${INSTALL_TORCH}" = "1" ]; then
         info "Installing PyTorch (${TORCH_VERSION}) with index ${TORCH_INDEX}..."
