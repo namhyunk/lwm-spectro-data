@@ -69,6 +69,13 @@ configure_channels() {
     info "Configuring conda to use conda-forge with strict priority..."
     conda config --add channels conda-forge >/dev/null
     conda config --set channel_priority strict >/dev/null
+
+    if ! command -v mamba >/dev/null 2>&1; then
+        info "Installing mamba into base environment for faster solves..."
+        conda install -n base -y mamba >/dev/null
+    else
+        info "mamba already present; skipping install"
+    fi
 }
 
 create_env() {
