@@ -67,14 +67,20 @@ ensure_conda() {
 
 configure_channels() {
     info "Configuring conda to use conda-forge with strict priority..."
-    # Clear default channels to avoid Anaconda TOS prompt in non-interactive mode
-    conda config --remove channels defaults >/dev/null 2>&1 || true
-    conda config --remove channels https://repo.anaconda.com/pkgs/main >/dev/null 2>&1 || true
-    conda config --remove channels https://repo.anaconda.com/pkgs/r >/dev/null 2>&1 || true
-    conda config --remove-key default_channels >/dev/null 2>&1 || true
-    conda config --set default_channels "https://conda.anaconda.org/conda-forge" >/dev/null
-    conda config --add channels conda-forge >/dev/null
-    conda config --set channel_priority strict >/dev/null
+
+    local condarc="${HOME}/.condarc"
+    if [ -f "${condarc}" ] && [ ! -f "${condarc}.bak" ]; then
+        cp "${condarc}" "${condarc}.bak"
+        warn "Backed up existing .condarc to ${condarc}.bak"
+    fi
+
+    cat > "${condarc}" <<'EOF'
+channels:
+  - conda-forge
+default_channels:
+  - https://conda.anaconda.org/conda-forge
+channel_priority: strict
+EOF
 
     if ! command -v mamba >/dev/null 2>&1; then
         info "Installing mamba into base environment for faster solves..."
