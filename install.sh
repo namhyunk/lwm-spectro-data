@@ -1,140 +1,131 @@
-#!/bin/bash
-set -e  # Exit on error
+#!/usr/bin/env bash
+set -euo pipefail
 
-echo "=========================================="
-echo "LS Data Installation Script"
-echo "=========================================="
+# One-shot installer for LS Data. Installs:
+# - Miniconda (if missing)
+# - Conda env with Python 3.11 + GNU Radio and base scientific stack
+# - TensorFlow (configurable) and optional PyTorch
+# - Project in editable mode (pulls neoradium from GitHub)
+#
+# Usage:
+#   ./install.sh
+# Optional env vars:
+#   ENV_NAME=lwm               # Conda env name
+#   PYTHON_VERSION=3.11        # Python version
+#   MINICONDA_DIR=$HOME/miniconda3
+#   FORCE_RECREATE=1           # Drop and recreate env if it exists
+#   TF_PKG="tensorflow==2.18.0"
+#   INSTALL_TORCH=1            # Also install torch/vision/audio (CUDA index below)
+#   TORCH_VERSION=2.2.2
+#   TORCHVISION_VERSION=0.17.2
+#   TORCHAUDIO_VERSION=2.2.2
+#   TORCH_INDEX="https://download.pytorch.org/whl/cu121"
 
-# Colors for output
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-NC='\033[0m' # No Color
+ROOT_DIR="$(cd -- "$(dirname "$0")" && pwd)"
+ENV_NAME="${ENV_NAME:-lwm}"
+PYTHON_VERSION="${PYTHON_VERSION:-3.11}"
+MINICONDA_DIR="${MINICONDA_DIR:-"$HOME/miniconda3"}"
+FORCE_RECREATE="${FORCE_RECREATE:-0}"
+TF_PKG="${TF_PKG:-tensorflow==2.18.0}"
+INSTALL_TORCH="${INSTALL_TORCH:-0}"
+TORCH_VERSION="${TORCH_VERSION:-2.2.2}"
+TORCHVISION_VERSION="${TORCHVISION_VERSION:-0.17.2}"
+TORCHAUDIO_VERSION="${TORCHAUDIO_VERSION:-2.2.2}"
+TORCH_INDEX="${TORCH_INDEX:-https://download.pytorch.org/whl/cu121}"
 
-# Installation directory
-INSTALL_DIR="/workspace"
-MINICONDA_DIR="${INSTALL_DIR}/miniconda3"
+GREEN="$(printf '\033[0;32m')" || true
+YELLOW="$(printf '\033[1;33m')" || true
+RED="$(printf '\033[0;31m')" || true
+BLUE="$(printf '\033[1;34m')" || true
+NC="$(printf '\033[0m')" || true
 
-# Step 1: Check if Miniconda is already installed
-echo -e "\n${YELLOW}[1/5] Checking Miniconda installation...${NC}"
-if [ -d "$MINICONDA_DIR" ]; then
-    echo -e "${GREEN}✓ Miniconda already installed at $MINICONDA_DIR${NC}"
-else
-    echo "Installing Miniconda..."
-    cd "$INSTALL_DIR"
-    wget -q https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh
-    bash Miniconda3-latest-Linux-x86_64.sh -b -p "$MINICONDA_DIR"
-    rm Miniconda3-latest-Linux-x86_64.sh
-    echo -e "${GREEN}✓ Miniconda installed${NC}"
-fi
+info() { echo -e "${BLUE}[INFO]${NC} $*"; }
+warn() { echo -e "${YELLOW}[WARN]${NC} $*"; }
+die() { echo -e "${RED}[ERROR]${NC} $*" >&2; exit 1; }
 
-# Initialize conda
-export PATH="${MINICONDA_DIR}/bin:$PATH"
-source "${MINICONDA_DIR}/etc/profile.d/conda.sh"
+install_miniconda() {
+    info "Miniconda not found. Installing to ${MINICONDA_DIR}..."
+    local installer="/tmp/miniconda.sh"
+    curl -fsSL https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh -o "${installer}"
+    bash "${installer}" -b -p "${MINICONDA_DIR}"
+    rm -f "${installer}"
+}
 
-# Initialize conda for bash if not already done
-if ! grep -q "conda initialize" ~/.bashrc; then
-    "${MINICONDA_DIR}/bin/conda" init bash
-    echo -e "${GREEN}✓ Conda initialized in .bashrc${NC}"
-fi
+ensure_conda() {
+    if command -v conda >/dev/null 2>&1; then
+        CONDA_EXE="$(command -v conda)"
+    elif [ -x "${MINICONDA_DIR}/bin/conda" ]; then
+        CONDA_EXE="${MINICONDA_DIR}/bin/conda"
+    else
+        install_miniconda
+        CONDA_EXE="${MINICONDA_DIR}/bin/conda"
+    fi
+    CONDA_BASE="$("${CONDA_EXE}" info --base)"
+    # shellcheck disable=SC1091
+    source "${CONDA_BASE}/etc/profile.d/conda.sh"
+}
 
-# Step 2: Configure conda channels
-echo -e "\n${YELLOW}[2/5] Configuring conda channels...${NC}"
-conda config --remove channels defaults 2>/dev/null || true
-conda config --add channels conda-forge
-conda config --set channel_priority strict
-# Ensure only conda-forge is used
-conda config --show channels
-echo -e "${GREEN}✓ Configured to use conda-forge${NC}"
+configure_channels() {
+    info "Configuring conda to use conda-forge with strict priority..."
+    conda config --add channels conda-forge >/dev/null
+    conda config --set channel_priority strict >/dev/null
+}
 
-# Step 3: Install Mamba (optional but recommended for speed)
-echo -e "\n${YELLOW}[3/5] Checking Mamba installation...${NC}"
-if command -v mamba &> /dev/null; then
-    echo -e "${GREEN}✓ Mamba already installed${NC}"
-else
-    echo "Installing Mamba..."
-    conda install -n base mamba -y --override-channels -c conda-forge
-    echo -e "${GREEN}✓ Mamba installed${NC}"
-fi
+create_env() {
+    if conda env list | awk '{print $1}' | grep -qx "${ENV_NAME}"; then
+        if [ "${FORCE_RECREATE}" = "1" ]; then
+            warn "Environment ${ENV_NAME} exists; removing because FORCE_RECREATE=1"
+            conda env remove -n "${ENV_NAME}" -y
+        else
+            warn "Environment ${ENV_NAME} exists; reusing (set FORCE_RECREATE=1 to rebuild)"
+        fi
+    fi
 
-# Step 4: Install system dependencies
-echo -e "\n${YELLOW}[4/7] Installing system dependencies...${NC}"
-apt-get update -qq
-apt-get install -y pkg-config libopenblas-dev
-echo -e "${GREEN}✓ System dependencies installed${NC}"
+    if ! conda env list | awk '{print $1}' | grep -qx "${ENV_NAME}"; then
+        info "Creating conda environment ${ENV_NAME}..."
+        conda create -n "${ENV_NAME}" -y "python=${PYTHON_VERSION}" pip
+    fi
 
-# Step 5: Create conda environment
-echo -e "\n${YELLOW}[5/7] Creating conda environment 'lwm'...${NC}"
-ENV_NAME="lwm"
+    info "Installing base packages and GNU Radio via conda..."
+    conda install -n "${ENV_NAME}" -y \
+        numpy=1.26.4 scikit-learn=1.4.1 h5py=3.10.0 pandas=2.2.1 tqdm=4.66.2 \
+        pkg-config libopenblas gnuradio
+}
 
-# Check if environment already exists
-if conda env list | grep -q "^${ENV_NAME} "; then
-    echo -e "${YELLOW}Environment '${ENV_NAME}' already exists. Removing it...${NC}"
-    conda env remove -n "${ENV_NAME}" -y
-fi
+install_python_stack() {
+    info "Activating environment ${ENV_NAME}..."
+    # shellcheck disable=SC1091
+    conda activate "${ENV_NAME}"
 
-# Create new environment with Python 3.11
-echo "Creating new environment with Python 3.11..."
-conda create -n "${ENV_NAME}" python=3.11 -y --override-channels -c conda-forge
-echo -e "${GREEN}✓ Environment '${ENV_NAME}' created${NC}"
+    info "Upgrading pip/setuptools/wheel..."
+    pip install --upgrade pip setuptools wheel
 
-# Step 6: Install base scientific packages in lwm environment
-# Note: scipy and matplotlib versions are managed by pip (see pyproject.toml)
-# to ensure compatibility with Sionna 1.2.1 (requires scipy>=1.14.1, matplotlib>=3.10)
-echo -e "\n${YELLOW}[6/8] Installing base scientific packages in '${ENV_NAME}' environment...${NC}"
-conda install -n "${ENV_NAME}" -y --override-channels -c conda-forge \
-    numpy=1.26.4 scikit-learn=1.4.1 h5py=3.10.0 pandas=2.2.1 tqdm=4.66.2
-echo -e "${GREEN}✓ Base scientific packages installed${NC}"
-echo -e "${YELLOW}Note: scipy, matplotlib, seaborn, pyyaml will be installed via pip for version compatibility${NC}"
+    info "Installing TensorFlow (${TF_PKG})..."
+    pip install --no-cache-dir "${TF_PKG}"
 
-# Step 7: Install GNU Radio (required for signal generation)
-echo -e "\n${YELLOW}[7/11] Installing GNU Radio in '${ENV_NAME}' environment...${NC}"
-conda install -n "${ENV_NAME}" -y --override-channels -c conda-forge gnuradio
-echo -e "${GREEN}✓ GNU Radio installed${NC}"
+    if [ "${INSTALL_TORCH}" = "1" ]; then
+        info "Installing PyTorch (${TORCH_VERSION}) with index ${TORCH_INDEX}..."
+        pip install --no-cache-dir \
+            "torch==${TORCH_VERSION}" \
+            "torchvision==${TORCHVISION_VERSION}" \
+            "torchaudio==${TORCHAUDIO_VERSION}" \
+            --index-url "${TORCH_INDEX}"
+    else
+        warn "Skipping PyTorch (set INSTALL_TORCH=1 to install)"
+    fi
 
-# Step 8: Install Jupyter and IPython kernel
-echo -e "\n${YELLOW}[8/11] Installing Jupyter and IPython kernel...${NC}"
-conda install -n "${ENV_NAME}" -y --override-channels -c conda-forge ipykernel jupyter
-echo -e "${GREEN}✓ Jupyter and IPython kernel installed${NC}"
+    info "Installing project (editable) and remaining Python dependencies..."
+    pip install --no-cache-dir -e "${ROOT_DIR}"
+}
 
-# Step 9: Register kernel with Jupyter
-echo -e "\n${YELLOW}[9/11] Registering kernel with Jupyter...${NC}"
-source "${MINICONDA_DIR}/etc/profile.d/conda.sh"
-conda activate "${ENV_NAME}"
-python -m ipykernel install --user --name "${ENV_NAME}" --display-name "Python (${ENV_NAME})"
-echo -e "${GREEN}✓ Kernel registered as 'Python (${ENV_NAME})'${NC}"
+main() {
+    info "Starting LS Data installation"
+    ensure_conda
+    configure_channels
+    create_env
+    install_python_stack
+    info "Done. Activate the environment with: conda activate ${ENV_NAME}"
+    info "If you need GPU-specific TensorFlow or different PyTorch wheels, adjust TF_PKG/TORCH_INDEX variables."
+}
 
-# Step 10: Install PyTorch with CUDA support
-echo -e "\n${YELLOW}[10/11] Installing PyTorch 2.8.0 with CUDA 12.8...${NC}"
-pip install --no-cache-dir torch==2.8.0 torchvision==0.23.0 torchaudio==2.8.0 \
-    --index-url https://download.pytorch.org/whl/cu128
-echo -e "${GREEN}✓ PyTorch 2.8.0 with CUDA 12.8 installed${NC}"
-
-# Step 11: Install TensorFlow
-echo -e "\n${YELLOW}[11/11] Installing TensorFlow 2.18.0...${NC}"
-pip install --no-cache-dir tensorflow==2.18.0
-echo -e "${GREEN}✓ TensorFlow 2.18.0 installed${NC}"
-
-# Step 12: Install the package in development mode
-echo -e "\n${YELLOW}[12/12] Installing LS Data package and dependencies...${NC}"
-cd "$INSTALL_DIR/ls_data"
-
-# Install the package in editable mode with all dependencies
-echo "Installing ls-data in development mode with all dependencies..."
-pip install -e .
-
-echo -e "\n${GREEN}=========================================="
-echo "✓ Installation completed successfully!"
-echo "==========================================${NC}"
-echo ""
-echo "To use the installed package, activate the conda environment:"
-echo -e "  ${YELLOW}conda activate ${ENV_NAME}${NC}"
-echo ""
-echo "To activate conda in your current shell (if not already done):"
-echo "  source ~/.bashrc"
-echo ""
-echo "To verify installation, run:"
-echo "  conda activate ${ENV_NAME}"
-echo "  python -c 'import ls_data; print(ls_data.__file__)'"
-echo ""
-
+main "$@"
