@@ -86,13 +86,31 @@ MCS_TABLE = {
 class SionnaChannelCoding:
     """Sionna-based channel coding for WiFi, LTE, 5G standards"""
     
-    def __init__(self):
+    def __init__(self, device: str = "auto"):
+        """Initialize channel coding engines.
+
+        Parameters
+        ----------
+        device : str, optional
+            TensorFlow device string (e.g. '/CPU:0'). Use 'auto' to pick GPU if
+            available, otherwise CPU. Default is 'auto'.
+        """
+
         if not SIONNA_AVAILABLE:
             raise ImportError("Sionna not available for channel coding")
-        
-        # Initialize encoders
-        self.wifi_encoder = ConvEncoder(gen_poly=("111", "101"))  # Rate 1/2
-        self.lte_encoder = TurboEncoder(rate=1/3)  # LTE uses Turbo codes
+
+        # Determine execution device for Sionna ops (Turbo encoder can be finicky on some GPUs)
+        if device == "auto":
+            # Turbo encoder is lightweight; prefer CPU for stability unless user overrides
+            self.device_name = "/CPU:0"
+        else:
+            self.device_name = device
+
+        print(f"ℹ️ Sionna channel coding device: {self.device_name}")
+
+        with tf.device(self.device_name):
+            self.wifi_encoder = ConvEncoder(gen_poly=("111", "101"))  # Rate 1/2
+            self.lte_encoder = TurboEncoder(rate=1/3)  # LTE uses Turbo codes
         # Note: 5G encoder will be created dynamically based on block size
     
     def apply_wifi_coding(self, bits, modulation, rate, seed=None):
@@ -189,12 +207,14 @@ class SionnaChannelCoding:
         k = bits_tf.shape[1]
         
         # Always use rate 1/3 base encoder with explicit k parameter
-        encoder = TurboEncoder(rate=1/3)
+        with tf.device(self.device_name):
+            encoder = self.lte_encoder
         
         # Handle segmentation for large blocks
         if k <= MAX_TURBO_BLOCK_SIZE:
             # Single code block - call encoder with proper tensor
-            coded_bits = encoder(bits_tf)
+            with tf.device(self.device_name):
+                coded_bits = encoder(bits_tf)
             
             # Convert back to numpy for rate matching
             if hasattr(coded_bits, 'numpy'):
@@ -216,7 +236,8 @@ class SionnaChannelCoding:
             for i in range(0, len(bits_np), MAX_TURBO_BLOCK_SIZE):
                 segment = bits_np[i:i+MAX_TURBO_BLOCK_SIZE]
                 segment_tf = tf.constant([segment], dtype=tf.float32)  # Add batch dim
-                coded_segment = encoder(segment_tf)
+                with tf.device(self.device_name):
+                    coded_segment = encoder(segment_tf)
                 
                 # Convert to numpy
                 if hasattr(coded_segment, 'numpy'):

@@ -23,21 +23,38 @@ A complete, standalone pipeline for generating high-quality wireless communicati
 
 ## 🚀 Quick Start
 
+### 0) Clone + (Recommended) pull Git LFS data
+
+Some cached channel/sample files are stored with Git LFS. If you cloned without LFS, the pipeline may fail with a “Git LFS pointer” error.
+
+```bash
+git clone https://github.com/namhyunk/ls_data
+cd ls_data
+
+# Only needed if this repo uses Git LFS in your clone
+git lfs install
+git lfs pull
+```
+
 ### Prerequisites
 
-**Required packages:**
+The fastest path is to use the included one-shot installer.
+
 ```bash
-# Activate your conda environment
-conda activate lwm  # or your environment name
+./install.sh
+conda activate lwm
+```
 
-# Install GNU Radio (required for signal generation)
-conda install -c conda-forge gnuradio
+If you prefer manual setup:
 
-# Install other dependencies via pip
+```bash
+conda create -n lwm -c conda-forge python=3.11 pip -y
+conda activate lwm
+conda install -c conda-forge gnuradio -y
 pip install -e .
 ```
 
-**Note:** GNU Radio must be installed via conda, as it's not available on PyPI. The package will check for GNU Radio during installation and provide instructions if it's missing.
+Note: GNU Radio must be installed via conda (not PyPI).
 
 ### Basic Usage
 ```bash
@@ -50,6 +67,19 @@ python -m tests.analyze_tx_spectrograms
 # Validate dataset separation quality
 python -m tools.validate_separation
 ```
+
+### DeepMIMO scenarios & API key (only if you need it)
+
+This repo primarily consumes cached channel samples under `./deepmimo_cache/`. If you want to download raw DeepMIMO scenarios yourself, DeepMIMO v4 supports:
+
+```python
+import deepmimo as dm
+
+# Download + store under ./deepmimo_scenarios/
+dm.download('asu_campus_3p5')
+```
+
+DeepMIMO API keys are typically required for database operations like uploading a scenario (see DeepMIMO docs at https://deepmimo.net/). If your DeepMIMO setup prompts for a key during downloads, obtain it from deepmimo.net and follow their instructions.
 
 ## 🏗️ Architecture
 
