@@ -1,4 +1,4 @@
-# LS Data: Wireless I/Q Baseband Spectrogram Dataset Generator
+# LWM-Spectro-Data: Wireless I/Q Baseband Spectrogram Dataset Generator
 
 A complete, standalone pipeline for generating high-quality wireless communication datasets with proper MCS (Modulation and Coding Scheme) separation for foundation model training.
 
