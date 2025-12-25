@@ -230,4 +230,4 @@ This is a standalone, optimized version of wireless dataset generation pipeline.
 For issues or improvements, please create an issue or pull request.
 
 ---
-**Note**: This project is completely independent and does not require new_LWM or any external repositories.
+**Note**: This project is completely independent and does not require any external repositories.
