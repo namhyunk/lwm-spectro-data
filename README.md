@@ -28,8 +28,8 @@ A complete, standalone pipeline for generating high-quality wireless communicati
 Some cached channel/sample files are stored with Git LFS. If you cloned without LFS, the pipeline may fail with a “Git LFS pointer” error.
 
 ```bash
-git clone https://github.com/namhyunk/ls_data
-cd ls_data
+git clone https://github.com/namhyunk/lwm-spectro-data
+cd lwm-spectro-data
 
 # Only needed if this repo uses Git LFS in your clone
 git lfs install
@@ -85,7 +85,7 @@ DeepMIMO API keys are typically required for database operations like uploading 
 
 ### 📁 **Project Structure**
 ```
-ls_data/
+lwm-spectro-data/
 ├── core/                           # Core pipeline modules
 │   ├── receiver_pipeline.py        # 🚀 Main dataset generation pipeline
 │   ├── signal_generator.py         # GNU Radio + Sionna signal generation
