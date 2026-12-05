@@ -28,3 +28,17 @@ def get_spectrogram_base_dir() -> Path:
 
     return get_repo_root() / "spectrograms"
 
+
+def get_deepmimo_cache_dir() -> Path:
+    """Directory holding ``<city>_3p5_samples.pkl`` (env ``LS_DEEPMIMO_CACHE_DIR``; default ``./deepmimo_cache``).
+
+    The repo copy of ``deepmimo_cache/`` holds Git LFS pointers; the real files are on Dropbox
+    (``LWM-Spectro-Data/deepmimo_cache``, sha256 == LFS oids of commit bee8f4a).
+    """
+    return Path(os.environ.get("LS_DEEPMIMO_CACHE_DIR", "./deepmimo_cache")).expanduser()
+
+
+def get_coding_cache_dir() -> Path:
+    """Directory of channel-coding caches (env ``LS_CODING_CACHE_DIR``; default ``./channel_coding_cache``)."""
+    return Path(os.environ.get("LS_CODING_CACHE_DIR", "./channel_coding_cache")).expanduser()
+

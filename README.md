@@ -2,6 +2,59 @@
 
 A complete, standalone pipeline for generating high-quality wireless communication datasets with proper MCS (Modulation and Coding Scheme) separation for foundation model training.
 
+## ♻️ Reproducing the Dropbox `LWM-Spectro-Data` release (v1)
+
+The LWM-Spectro dataset linked from the [`wi-lab/lwm-spectro`](https://huggingface.co/wi-lab/lwm-spectro) model card
+was generated on 2025-09-23..10-09 by commit `67243db` of this repo. Branch `repro/dropbox-v1` regenerates it.
+Full investigation: `docs/progress/261204_dropbox_v1_repro.md`.
+
+**What the release contains**: 20 cities × 22 MCS (WiFi 8, LTE 7, 5G 7) × 7 SNR (−5…25 dB) × 3 mobility
+(static / pedestrian 1.5 m/s / vehicular 30 m/s) = 9,240 files, each `{spectrograms: float32 (1000, 128, 128) dB,
+configuration, statistics}` at
+`<city>/<std>/<mod>/<rate>/SNR<x>dB/<mob>/win384_ovlp288/6160samples/512FFT/<timestamp>/spectrograms/spectrogram_6160samples_512FFT.pkl`
+(~620 GiB).
+
+**What "reproduce" means here**
+- **L2 (statistical) for the released files** — verified on all 462 conditions of `city_0_newyork`: |Δmean| ≤ 0.15 dB,
+  |z| < 3 for ≥ 97.6 %, the released LWM-Spectro MoE model routes/classifies regenerated and released data the same
+  (Δ accuracy 0.06 %p); and on one city of each of the other three original generation processes
+  (city_8, city_17, city_19 × 7 MCS × 21 conditions, 5 seeds): |z| < 3 for ≥ 96.6 %, |Δmean| ≤ 0.14 dB. Bit-exact (L3) reproduction of the *released* files is impossible: the original run seeded
+  with Python's per-process salted `hash()` and created NeoRadium TDL channels without a seed (OS entropy).
+- **L3 (bit-exact) for new runs** — the default `deterministic` seed policy makes reruns byte-identical for the same `--seed`.
+
+**Hidden dependency now made explicit**: the release run reused a `channel_coding_cache/` written by code from before
+2025-09-19 (it coded only the first `2048 × bits_per_symbol` PRBS bits; the cache key has no length). `--coding-mode v1`
+(default) rebuilds/verifies exactly those entries (`core/v1_coding_cache.py`). Without them the TX signal differs, and
+5G rate < 0.75 crashes (`apply_5g_coding` negative filler for ~3M-bit inputs).
+
+```bash
+# 1) environment (pins as of the release; keep caches off a small $HOME)
+export CONDA_PKGS_DIRS=/scratch/$USER/conda-pkgs PIP_CACHE_DIR=/scratch/$USER/pip-cache
+conda env create -p /scratch/$USER/envs/lwm-spectro-gen -f env/repro_dropbox_v1.yml   # lock: env/repro_dropbox_v1.lock.txt
+
+# 2) real DeepMIMO channel cache (the repo's deepmimo_cache/ holds Git LFS pointers)
+rclone copy <dropbox>:LWM-Spectro-Data/deepmimo_cache /scratch/$USER/deepmimo_cache   # sha256 == LFS oids of bee8f4a
+
+# 3) generate (defaults = full release; subset with --cities/--standards/--mcs/--snr/--mobility)
+python -m core.receiver_pipeline --deepmimo-cache /scratch/$USER/deepmimo_cache \
+    --coding-cache /scratch/$USER/coding_cache_v1 --out /scratch/$USER/lwm_spectro_regen --workers 20 [--seed 0]
+#   --legacy-random   original seeding (salted hash + unseeded TDL; not reproducible)
+#   --timestamp T     fixed timestamp folder instead of now()
+
+# 4) compare with the release (L1 + L2; >= 2 runs with different --seed enable z-scores)
+python tools/compare_with_dropbox.py --dropbox-root <mirror> --gen-roots run_seed0 run_seed1 run_seed2 --cities city_0 --out cmp/
+
+# tests
+python -m pytest -q tests/test_repro_v1.py
+```
+
+Cost: ~60 s per 1000-sample file per core (≈ 155 CPU-hours for the full release). Each output folder also gets a
+`manifest.json` (seed policy, coding-cache digest, DeepMIMO-cache sha256, git commit, package versions).
+
+> The sections below describe the pipeline as originally written; some parameters there (e.g. `win64_ovlp16`,
+> 32×32 outputs) predate the release. For the release the authoritative values are those in the pkl `configuration`:
+> 30.72 MHz common rate, `nperseg=384`, `noverlap=288`, 512-point FFT, center 128 bins, `10*log10`.
+
 ## 🎯 Key Features
 
 ### ✅ **Standalone Operation**

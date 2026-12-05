@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from .transmitter import GnuRadioTransmitter
 from .sionna_channel_coding import SionnaChannelCoding
 from .mcs_configs import MCSManager, get_standard_mcs_dict
+from .paths import get_coding_cache_dir
 
 logger = logging.getLogger(__name__)
 
@@ -142,19 +143,8 @@ class SignalGenerator:
     
     def _get_default_prbs_path(self) -> str:
         """Get default PRBS file path."""
-        # Try to find PRBS file in common locations
-        possible_paths = [
-            "/Users/namhyunk/Documents/GitHub/new_LWM/source_material/itu_prbs15.dat",
-            "./source_material/itu_prbs15.dat",
-            "../new_LWM/source_material/itu_prbs15.dat"
-        ]
-        
-        for path in possible_paths:
-            if Path(path).exists():
-                return path
-        
-        raise FileNotFoundError("PRBS file not found. Please specify prbs_path.")
-    
+        return default_prbs_path()
+
     def _load_prbs_data(self):
         """Load PRBS data from file."""
         try:
@@ -284,7 +274,7 @@ class SignalGenerator:
         # Use channel coding cache
         cache_key = (standard, modulation, code_rate)
         cache_filename = f"{standard}_{modulation}_rate{float(code_rate):.3f}.pkl".replace("/", "_")
-        cache_filepath = os.path.join("./channel_coding_cache", cache_filename)
+        cache_filepath = os.path.join(str(get_coding_cache_dir()), cache_filename)
         
         # Check cache
         if os.path.exists(cache_filepath):
@@ -306,7 +296,9 @@ class SignalGenerator:
         if coded_bits is None:
             logger.info(f"🔐 Applying channel coding at rate {float(code_rate):.3f} to {len(prbs_bits)} bits...")
             channel_coder = SionnaChannelCoding()
-            seed = hash((standard, modulation, str(code_rate))) % (2**32)
+            policy = getattr(self, "seed_policy", None)  # core.seeding.SeedPolicy, set by the pipeline
+            seed = policy.coding(standard, modulation, code_rate) if policy is not None \
+                else hash((standard, modulation, str(code_rate))) % (2**32)
             
             coded_bits, actual_rate = channel_coder.apply_channel_coding(
                 prbs_bits, standard, modulation, code_rate, seed
@@ -505,3 +497,17 @@ def main():
 
 if __name__ == "__main__":
     main()
+
+
+def default_prbs_path() -> str:
+    """PRBS file lookup used by SignalGenerator (original candidate order, plus a cwd-independent fallback)."""
+    possible_paths = [
+        "/Users/namhyunk/Documents/GitHub/new_LWM/source_material/itu_prbs15.dat",
+        "./source_material/itu_prbs15.dat",
+        "../new_LWM/source_material/itu_prbs15.dat",
+        str(Path(__file__).resolve().parents[1] / "source_material" / "itu_prbs15.dat"),  # cwd-independent
+    ]
+    for path in possible_paths:
+        if Path(path).exists():
+            return path
+    raise FileNotFoundError("PRBS file not found. Please specify prbs_path.")

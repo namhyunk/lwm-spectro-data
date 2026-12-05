@@ -162,10 +162,12 @@ class DeepMIMOChannelExtractor:
     
     # No fixed scenario mapping - each scenario represents unique environment
     
-    def __init__(self, cache_dir: str = "./deepmimo_cache"):
+    def __init__(self, cache_dir: str = None):
         if not DEEPMIMO_AVAILABLE:
             raise ImportError("DeepMIMO not available")
-            
+        # This module is also imported top-level (pickled ChannelSample), so no relative import of core.paths.
+        if cache_dir is None:
+            cache_dir = os.environ.get("LS_DEEPMIMO_CACHE_DIR", "./deepmimo_cache")
         self.cache_dir = cache_dir
         os.makedirs(cache_dir, exist_ok=True)
         self.datasets = {}  # Cache loaded datasets

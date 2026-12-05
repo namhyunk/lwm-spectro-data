@@ -17,12 +17,18 @@ from fractions import Fraction
 
 from scipy.signal import resample_poly
 
-from .paths import get_spectrogram_base_dir
+from .paths import get_spectrogram_base_dir, get_deepmimo_cache_dir, get_coding_cache_dir
 
 # Set up logging
 logger = logging.getLogger(__name__)
 
 SPECTROGRAM_BASE_DIR = str(get_spectrogram_base_dir())
+
+# The DeepMIMO cache pickles reference the top-level module `deepmimo_neoradium_integration`
+# (ChannelSample); the original code appended './core' (cwd-relative). Use this file's directory instead.
+_CORE_DIR = os.path.dirname(os.path.abspath(__file__))
+if _CORE_DIR not in sys.path:
+    sys.path.append(_CORE_DIR)
 
 @dataclass
 class DopplerProfile:
@@ -43,7 +49,8 @@ class SpectrogramConfig:
 class ChannelProcessor:
     """Enhanced channel processor with DeepMIMO cache and Neoradium TDL"""
     
-    def __init__(self, cache_dir: str = "./deepmimo_cache"):
+    def __init__(self, cache_dir: str | None = None):
+        cache_dir = str(cache_dir) if cache_dir is not None else str(get_deepmimo_cache_dir())
         self.cache_dir = cache_dir
         self.doppler_profiles = {
             'static': DopplerProfile('static', 0.0, 'Static user'),
@@ -115,8 +122,13 @@ class ChannelProcessor:
         scenario_name: str | None = None,
         noise_seed: int | None = None,
         add_awgn_noise: bool = True,
+        tdl_seed: int | None = None,
     ) -> np.ndarray:
-        """Apply Neoradium TDL channel using DeepMIMO cache data (no fallback)"""
+        """Apply Neoradium TDL channel using DeepMIMO cache data (no fallback).
+
+        ``tdl_seed`` seeds the NeoRadium TdlChannel (fading phases). ``None`` = NeoRadium's global RNG,
+        which is how the Dropbox v1 data was generated (not reproducible).
+        """
 
         # Use ls_data's own neoradium integration
         from .deepmimo_neoradium_integration import ChannelGenerator, apply_neoradium_correctly
@@ -143,7 +155,8 @@ class ChannelProcessor:
             frequency_hz=frequency_hz,
             sample_index=sample_index,
             scenario_name=effective_scenario,
-            speed_mps=speed_mps
+            speed_mps=speed_mps,
+            deterministic_seed=tdl_seed,
         )
         
         # Apply TDL channel (no fallback)
@@ -309,366 +322,487 @@ class ChannelProcessor:
 
         return enhanced
     
-def create_multi_city_dataset():
-    """Generate multi-city wireless dataset using new_LWM proven approach"""
-    
-    logger.info("🚀 Multi-City Wireless Dataset Generation")
-    logger.info("   Method: new_LWM main_datagen.py --pretrain")
-    logger.info("   Policy: No fallback, no normalization, fail fast")
-    logger.info("   Mode: FAST TESTING (SNR 20dB, static, 32x32 only)")
-    logger.info("   Note: Uncomment lines for full production generation")
-    
-    # Configuration: All scenarios with all standards
-     #scenarios = ["city_1_losangeles"]  # Fast testing: single city (uncomment below for multi-city)
-    scenarios = ["city_0_newyork", "city_1_losangeles", "city_2_chicago", "city_3_houston", "city_4_phoenix"]  # Full multi-city for production
-    standards = ["WiFi", "LTE", "5G"]
+# ----------------------------------------------------------------------------------------------------------
+# Dropbox `LWM-Spectro-Data` (v1) generation
+#
+# The per-sample computation below is unchanged from commit 67243db (the code that generated the Dropbox
+# release on 2025-09-23). Changes on branch repro/dropbox-v1 (docs/progress/261204_dropbox_v1_repro.md):
+#   * configuration (cities / standards / MCS / SNR / mobility / sample count / paths) is a parameter, not
+#     hard-coded; default = the full release (20 cities x 22 MCS x 7 SNR x 3 mobility x 1000 samples);
+#   * seeds go through core.seeding.SeedPolicy: "deterministic" (default, byte-identical reruns) or "legacy"
+#     (salted hash() + unseeded NeoRadium TDL, exactly like the original run);
+#   * coding_mode "v1" rebuilds/verifies the pre-09-19 channel-coding cache the release silently depended on;
+#   * work is split into (city, standard, MCS) units that can run in parallel processes;
+#   * integrity gates (shape, finiteness) and a manifest.json next to each pkl.
+# ----------------------------------------------------------------------------------------------------------
 
-    # Enhancement configuration
-    apply_spectrogram_enhancement = False  # Disable enhancement to preserve absolute SNR information
-         # Spectrogram configurations (new_LWM settings)
-    square_configs = [
-        (6160, 512, '128x128', {'nperseg': 32, 'noverlap': 24}),
-    ]
-    
-     # Communication parameters
-    #snr_levels = [0]  # Fast testing: only SNR 20dB (uncomment below for full range)
-    snr_levels = [-5, 0, 5, 10, 15, 20, 25]  # Full range for production
-    #speed_scenarios = {'static': 0}  # Fast testing: only static (uncomment below for full mobility)
-    speed_scenarios = {'static': 0, 'pedestrian': 1.5, 'vehicular': 30}  # Full mobility for production
-    
-    logger.info(f"📊 Configuration Summary:")
-    logger.info(f"   Scenarios: {len(scenarios)} cities")
-    logger.info(f"   Standards: {standards}")
-    logger.info(f"   Sizes: {[cfg[2] for cfg in square_configs]}")
-    logger.info(f"   SNR range: {snr_levels[0]} to {snr_levels[-1]} dB")
-    logger.info(f"   Mobility: {list(speed_scenarios.keys())}")
-    
-    # Import DatasetGenerator (now local)
-    from .dataset_generator import DatasetGenerator
-    
-    # Configure to use only existing cache (no downloads)
-    os.environ['DEEPMIMO_CACHE_ONLY'] = '1'
-    
-    all_results = {}
-    
-    # Process each scenario with all standards
-    for scenario_name in scenarios:
-        scenario_results = {}
-        
-        for assigned_standard in standards:
-            logger.info(f"\n🏙️ Processing: {scenario_name} - {assigned_standard}")
-            
-            # Initialize DatasetGenerator
-            dataset_gen = DatasetGenerator(
-                output_dir=SPECTROGRAM_BASE_DIR,
-                cache_dir="./deepmimo_cache"
-            )
-            
-            # Configure for no normalization (preserve original signal power)
-            dataset_gen.normalize_energy = False
-            dataset_gen.use_absolute_noise = False
-            dataset_gen.apply_pathloss_gain = False
-            
-            # Override SNR levels to match our requirements
-            dataset_gen.snr_levels = [-5, 0, 5, 10, 15, 20, 25]
-            
-            # Force cache-only mode (no DeepMIMO downloads)
-            dataset_gen.cache_only_mode = True
-            
-            # Use existing deepmimo cache for Neoradium TDL
-            dataset_gen.use_cached_positions_only = True
-            
-            standard_results = {}
-            
-            # Generate each spectrogram configuration
-            for vec_length, fft_size, size_desc, window_config in square_configs:
-                logger.info(f"   📊 Generating {size_desc} spectrograms")
-                
-                # Use cached DeepMIMO data directly (bypass DeepMIMO loading)
-                logger.info(f"      Using cached DeepMIMO data for {scenario_name}")
-                
-                # Create custom dataset using cached channel samples
-                try:
-                     # Load cached channel samples directly
-                     cache_file = f"./deepmimo_cache/{scenario_name}_3p5_samples.pkl"
-                     
-                     # Add current directory to sys.path for pickle loading
-                     import sys
-                     if './core' not in sys.path:
-                         sys.path.append('./core')
-                     
-                     with open(cache_file, 'rb') as f:
-                         channel_samples = pickle.load(f)
-                     
-                     logger.info(f"      ✅ Loaded {len(channel_samples)} cached channel samples")
-                     
-                     # Use our own signal generator with cache
-                     from .signal_generator import SignalGenerator
-                     from .mcs_configs import MCSManager
-                     
-                     signal_gen = SignalGenerator()
-                     signal_gen.set_standard(assigned_standard)
-                     
-                     mcs_manager = MCSManager()
-                     mcs_configs = mcs_manager.get_mcs_configs(assigned_standard)
-                     
-                     # Generate signals for this standard
-                     result = {}
-                    
-                     for config in mcs_configs:
-                        # Generate signal with cached channel coding
-                        signals, labels = signal_gen.generate_mcs_signals(
-                            mcs_name=config.mcs_name,
-                            num_signals=1000,  # 1000 samples
-                            vec_length=vec_length,
-                            standard=assigned_standard
-                        )
-                        
-                        if signals:
-                            # Initialize channel processor
-                            channel_processor = ChannelProcessor()
-                            
-                            # Process each SNR and doppler combination
-                            for snr_db in snr_levels:
-                                for doppler_profile in speed_scenarios.keys():
-                                    
-                                    # Generate spectrograms with channel effects
-                                    spectrograms = []
-                                    
-                                    # Use all 1000 signals with channel diversity
-                                    num_samples = len(signals)  # 1000 signals
-                                    
-                                    # Set seed for consistent channel selection per scenario only
-                                    channel_seed = hash(scenario_name) % (2**32)
-                                    random.seed(channel_seed)
-                                    
-                                    selected_channels = random.sample(channel_samples, min(num_samples, len(channel_samples)))
-                                    
-                                    for sample_idx in range(num_samples):  # Process all 1000 samples
-                                        try:
-                                            # Select TX signal and channel
-                                            tx_signal = signals[sample_idx % len(signals)]
-                                            channel_sample = selected_channels[sample_idx % len(selected_channels)]
-                                            
-                                            # Apply TDL channel stabilization margin
-                                            margin_length = 2000
-                                            total_needed = vec_length + margin_length
-                                            
-                                            if len(tx_signal) >= total_needed:
-                                                signal_with_margin = tx_signal[:total_needed]
-                                            else:
-                                                signal_with_margin = np.tile(tx_signal, (total_needed // len(tx_signal)) + 1)[:total_needed]
-                                            
-                                            # Apply Neoradium TDL channel with consistent noise seed
-                                            noise_seed = hash((scenario_name, assigned_standard, config.mcs_name, sample_idx)) % (2**32)
-                                            rx_signal_with_margin = channel_processor.apply_neoradium_channel_with_cache(
-                                                signal_with_margin,
-                                                channel_sample,
-                                                assigned_standard,
-                                                doppler_profile,
-                                                snr_db,
-                                                scenario_name=scenario_name,
-                                                noise_seed=noise_seed,
-                                            )
-                                            
-                                            # Remove margin and use stabilized signal
-                                            if len(rx_signal_with_margin) >= total_needed:
-                                                rx_signal = rx_signal_with_margin[margin_length:margin_length + vec_length]
-                                            else:
-                                                rx_signal = rx_signal_with_margin[-vec_length:]
-                                            
-                                            # Generate spectrogram (always 128x128)
-                                            spectrogram = channel_processor._generate_spectrogram(
-                                                rx_signal,
-                                                fft_size,
-                                                assigned_standard,
-                                                target_size=128,
-                                                apply_enhancement=apply_spectrogram_enhancement
-                                            )
-                                            
-                                            spectrograms.append(spectrogram)
-                                            
-                                            if (sample_idx + 1) % 100 == 0:
-                                                logger.info(f"            📈 {config.mcs_name} {snr_db}dB {doppler_profile}: {sample_idx + 1}/{num_samples}")
-                        
-                                        except Exception as e:
-                                            logger.error(f"Error processing sample {sample_idx}: {e}")
-                                            raise RuntimeError(f"Channel processing failed: {e}")
-                                    
-                                    # Save individual file per config
-                                    if spectrograms:
-                                        from datetime import datetime
-                                        timestamp = datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
-                                        
-                                        # Convert rate to folder format
-                                        if config.code_rate == 1/3:
-                                            rate_str = "rate1-3"
-                                        elif config.code_rate == 1/2:
-                                            rate_str = "rate1-2"
-                                        elif config.code_rate == 2/3:
-                                            rate_str = "rate2-3"
-                                        elif config.code_rate == 3/4:
-                                            rate_str = "rate3-4"
-                                        elif config.code_rate == 5/6:
-                                            rate_str = "rate5-6"
-                                        else:
-                                            rate_str = f"rate{config.code_rate:.3f}".replace(".", "-")
-                                        
-                                        spectrogram_config = channel_processor.spectrogram_configs.get(
-                                            assigned_standard,
-                                            channel_processor.spectrogram_configs['default']
-                                        )
-                                        window_label = f"win{spectrogram_config.nperseg}_ovlp{spectrogram_config.noverlap}"
+ALL_CITIES = [
+    "city_0_newyork", "city_1_losangeles", "city_2_chicago", "city_3_houston", "city_4_phoenix",
+    "city_5_philadelphia", "city_6_miami", "city_7_sandiego", "city_8_dallas", "city_9_sanfrancisco",
+    "city_10_austin", "city_11_santaclara", "city_12_fortworth", "city_13_columbus", "city_14_charlotte",
+    "city_15_indianapolis", "city_16_sanfrancisco", "city_17_seattle", "city_18_denver", "city_19_oklahoma",
+]
+STANDARDS = ["WiFi", "LTE", "5G"]
+SNR_LEVELS = [-5, 0, 5, 10, 15, 20, 25]
+SPEED_SCENARIOS = {'static': 0, 'pedestrian': 1.5, 'vehicular': 30}
+VEC_LENGTH = 6160      # I/Q samples per spectrogram (native rate)
+FFT_SIZE = 512
+TARGET_SIZE = 128
+NUM_SAMPLES = 1000     # spectrograms per file
+MARGIN_LENGTH = 2000   # TDL stabilisation margin (discarded)
+APPLY_SPECTROGRAM_ENHANCEMENT = False  # released data: plain 10*log10 power, no enhancement
 
-                                        folder_path = os.path.join(
-                                            SPECTROGRAM_BASE_DIR,
-                                            scenario_name,
-                                            assigned_standard,
-                                            config.modulation,
-                                            rate_str,
-                                            f"SNR{snr_db}dB",
-                                            doppler_profile,
-                                            window_label,
-                                            f"{vec_length}samples",
-                                            f"{fft_size}FFT",
-                                            timestamp,
-                                            "spectrograms"
-                                        )
-                                        
-                                        os.makedirs(folder_path, exist_ok=True)
-                                        
-                                        spectrogram_array = np.array(spectrograms, dtype=np.float32)
-                                        # Derive final spectrogram dimensions directly from the array
-                                        freq_bins = int(spectrogram_array.shape[1]) if spectrogram_array.ndim >= 2 else 0
-                                        time_bins = int(spectrogram_array.shape[2]) if spectrogram_array.ndim >= 3 else freq_bins
-                                        stats = {
-                                            'mean': float(np.mean(spectrogram_array)),
-                                            'std': float(np.std(spectrogram_array)),
-                                            'min': float(np.min(spectrogram_array)),
-                                            'max': float(np.max(spectrogram_array))
-                                        }
 
-                                        file_data = {
-                                            'spectrograms': spectrogram_array,
-                                            'configuration': {
-                                                'standard': assigned_standard,
-                                                'modulation': config.modulation,
-                                                'code_rate': config.code_rate,
-                                            'channel_coding': f'{assigned_standard} Channel Coding',
-                                            'snr': snr_db,
-                                            'speed': doppler_profile,
-                                            'signal_length': vec_length,
-                                            'fft_size': fft_size,
-                                            'nperseg': spectrogram_config.nperseg,
-                                            'noverlap': spectrogram_config.noverlap,
-                                            'sample_rate': spectrogram_config.sample_rate,
-                                            'freq_resolution_hz': spectrogram_config.sample_rate / fft_size,
-                                            'time_resolution_ms': (spectrogram_config.nperseg - spectrogram_config.noverlap) / spectrogram_config.sample_rate * 1000,
-                                            'freq_bins': freq_bins,
-                                            'time_bins': time_bins
-                                        },
-                                            'statistics': stats
-                                        }
-                                        
-                                        file_path = os.path.join(folder_path, f"spectrogram_{vec_length}samples_{fft_size}FFT.pkl")
-                                        with open(file_path, 'wb') as f:
-                                            pickle.dump(file_data, f)
-                                        
-                                        file_size = os.path.getsize(file_path) / (1024*1024)
-                                        logger.info(f"            💾 {config.mcs_name} {snr_db}dB {doppler_profile}: {file_size:.1f}MB, {len(spectrograms)} spectrograms")
+def rate_folder(code_rate: float) -> str:
+    """Folder token for a code rate (e.g. 0.5 -> 'rate1-2'), as in the original pipeline."""
+    if code_rate == 1/3:
+        return "rate1-3"
+    if code_rate == 1/2:
+        return "rate1-2"
+    if code_rate == 2/3:
+        return "rate2-3"
+    if code_rate == 3/4:
+        return "rate3-4"
+    if code_rate == 5/6:
+        return "rate5-6"
+    return f"rate{code_rate:.3f}".replace(".", "-")
 
-                                        # Append summary to global SNR log for later normalization use
-                                        log_entry = (
-                                            f"{scenario_name},{assigned_standard},{config.mcs_name},{rate_str},"
-                                            f"{snr_db},{doppler_profile},{len(spectrograms)},"
-                                            f"{stats['mean']:.6f},{stats['std']:.6f},{stats['min']:.6f},{stats['max']:.6f},"
-                                            f"{spectrogram_config.sample_rate:.2f},{spectrogram_config.nperseg},{spectrogram_config.noverlap}\n"
-                                        )
-                                        log_dir = os.path.join(SPECTROGRAM_BASE_DIR, "logs")
-                                        os.makedirs(log_dir, exist_ok=True)
-                                        log_path = os.path.join(log_dir, "snr_statistics.csv")
-                                        if not os.path.exists(log_path):
-                                            with open(log_path, 'w') as log_file:
-                                                log_file.write(
-                                                    "scenario,standard,mcs,code_rate,snr_db,doppler,num_samples,mean,std,min,max,sample_rate_hz,nperseg,noverlap\n"
-                                                )
-                                        with open(log_path, 'a') as log_file:
-                                            log_file.write(log_entry)
-                            
-                            # Create result summary
-                            result[f"{config.mcs_name}"] = {
-                                'generated': True,
-                                'num_conditions': len(snr_levels) * len(speed_scenarios)
-                            }
-                    
-                except Exception as cache_error:
-                     logger.error(f"      ❌ Cache-based generation failed: {cache_error}")
-                     raise RuntimeError(f"Failed to use cached data for {scenario_name}")
-                
-                # Strict validation (no fallback)
-                if not result:
-                     error_msg = f"Dataset generation failed: {scenario_name}-{assigned_standard}-{size_desc}"
-                     logger.error(f"   ❌ {error_msg}")
-                     raise RuntimeError(error_msg)
-                
-                standard_results[size_desc] = result
-                logger.info(f"   ✅ {size_desc} completed")
-            
-            scenario_results[assigned_standard] = standard_results
-        
-        all_results[scenario_name] = scenario_results
-    
-    return all_results
 
-def main():
-    """Main execution function"""
-    
-    # Configure logging
-    logging.basicConfig(
-        level=logging.INFO,
-        format='%(asctime)s - %(levelname)s - %(message)s'
-    )
-    
-    logger.info("🚀 Enhanced Multi-City Wireless Dataset Generator")
-    logger.info("   Implementation: new_LWM main_datagen.py --pretrain")
-    logger.info("   Features: No fallback, no normalization, fail fast")
-    
+def mcs_internal_name(mcs: str) -> str:
+    """'QPSK_1/2' -> 'QPSK_500' (MCSConfig.mcs_name); internal names pass through unchanged."""
+    if "/" not in mcs:
+        return mcs
+    mod, rate = mcs.split("_", 1)
+    num, den = rate.split("/")
+    rate_str = f"{int(num) / int(den):.3f}".replace("0.", "").replace(".", "_")
+    if rate_str.endswith("_"):
+        rate_str = rate_str[:-1]
+    return f"{mod}_{rate_str}"
+
+
+def resolve_cities(names: Optional[List[str]]) -> List[str]:
+    """Accept full names ('city_0_newyork'), prefixes ('city_0') or 'all'."""
+    if not names or names == ["all"]:
+        return list(ALL_CITIES)
+    out = []
+    for n in names:
+        hits = [c for c in ALL_CITIES if c == n or c.startswith(n.rstrip("_") + "_")]
+        if len(hits) != 1:
+            raise ValueError(f"city {n!r} matches {hits or 'nothing'}; known: {ALL_CITIES}")
+        out.append(hits[0])
+    return out
+
+
+@dataclass
+class GenerationConfig:
+    """What to generate and where. Defaults reproduce the full Dropbox v1 release."""
+    scenarios: List[str] = None
+    standards: List[str] = None
+    mcs: Optional[List[str]] = None          # e.g. ["QPSK_1/2"] or ["QPSK_500"]; None = all MCS of each standard
+    snr_levels: List[int] = None
+    mobilities: List[str] = None
+    num_samples: int = NUM_SAMPLES
+    output_dir: str = None
+    deepmimo_cache_dir: str = None
+    coding_cache_dir: str = None
+    coding_mode: str = "v1"                  # "v1" (Dropbox release) | "as-is" (whatever cache exists)
+    seed_mode: str = "deterministic"         # "deterministic" | "legacy"
+    base_seed: int = 0
+    timestamp: Optional[str] = None          # None -> datetime.now() per file (original behaviour)
+    write_manifest: bool = True
+
+    def __post_init__(self) -> None:
+        self.scenarios = resolve_cities(self.scenarios)
+        self.standards = list(self.standards or STANDARDS)
+        self.snr_levels = list(SNR_LEVELS if self.snr_levels is None else self.snr_levels)
+        self.mobilities = list(self.mobilities or SPEED_SCENARIOS.keys())
+        self.output_dir = str(self.output_dir or SPECTROGRAM_BASE_DIR)
+        self.deepmimo_cache_dir = str(self.deepmimo_cache_dir or get_deepmimo_cache_dir())
+        self.coding_cache_dir = str(self.coding_cache_dir or get_coding_cache_dir())
+        bad = [s for s in self.standards if s not in STANDARDS] + [m for m in self.mobilities if m not in SPEED_SCENARIOS]
+        if bad:
+            raise ValueError(f"unknown standard/mobility: {bad}")
+        if self.coding_mode not in ("v1", "as-is"):
+            raise ValueError(f"coding_mode must be 'v1' or 'as-is', got {self.coding_mode!r}")
+
+
+def _export_paths(cfg: GenerationConfig) -> None:
+    """Point the modules that read paths from the environment at this run's directories."""
+    os.environ["LS_DEEPMIMO_CACHE_DIR"] = cfg.deepmimo_cache_dir
+    os.environ["LS_CODING_CACHE_DIR"] = cfg.coding_cache_dir
+    os.environ["DEEPMIMO_CACHE_ONLY"] = "1"
+
+
+def load_city_channel_samples(deepmimo_cache_dir: str, scenario: str) -> List[Any]:
+    """Load ``<scenario>_3p5_samples.pkl`` (fails loudly on a Git LFS pointer)."""
+    cache_file = os.path.join(deepmimo_cache_dir, f"{scenario}_3p5_samples.pkl")
+    if not os.path.exists(cache_file):
+        raise FileNotFoundError(f"Channel data not found for city {scenario}: {cache_file}")
+    with open(cache_file, 'rb') as f:
+        head = f.read(64)
+    if head.startswith(b"version https://git-lfs.github.com"):
+        raise FileNotFoundError(
+            f"{cache_file} is a Git LFS pointer. Use the real cache from Dropbox "
+            f"(LWM-Spectro-Data/deepmimo_cache) and pass --deepmimo-cache / LS_DEEPMIMO_CACHE_DIR.")
+    with open(cache_file, 'rb') as f:
+        return pickle.load(f)
+
+
+def _sha256_file(path: str) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _provenance() -> Dict[str, Any]:
+    """Code version and package versions for manifest.json."""
+    import subprocess
+    import importlib.metadata as md
+    repo = os.path.dirname(_CORE_DIR)
     try:
-        # Generate dataset
-        results = create_multi_city_dataset()
-        
-        # Generate summary statistics
-        if results:
-            total_scenarios = len(results)
-            total_combinations = sum(
-                len(scenario_data) * len(list(scenario_data.values())[0]) 
-                for scenario_data in results.values() 
-                if scenario_data
+        commit = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+        dirty = bool(subprocess.run(["git", "-C", repo, "status", "--porcelain", "--", "core"],
+                                    capture_output=True, text=True).stdout.strip())
+    except Exception:
+        commit, dirty = "unknown", None
+    pkgs = {}
+    for p in ("numpy", "scipy", "sionna", "tensorflow", "neoradium", "deepmimo", "scikit-commpy"):
+        try:
+            pkgs[p] = md.version(p)
+        except Exception:
+            pkgs[p] = None
+    try:
+        from gnuradio import gr
+        pkgs["gnuradio"] = gr.version()
+    except Exception:
+        pkgs["gnuradio"] = None
+    return {"git_commit": commit, "core_dirty": dirty, "packages": pkgs}
+
+
+def generate_unit(cfg: GenerationConfig, scenario_name: str, assigned_standard: str, mcs_name: str) -> List[str]:
+    """Generate all (SNR x mobility) files of one (city, standard, MCS). Returns written pkl paths.
+
+    Runs in its own process when parallelised; everything it needs comes from ``cfg``.
+    """
+    import json
+    from datetime import datetime
+    from .seeding import SeedPolicy, seed_neoradium_global
+    from .signal_generator import SignalGenerator
+    from .mcs_configs import MCSManager
+    from .v1_coding_cache import v1_cache_filename, load_entry, entry_digest
+
+    _export_paths(cfg)
+    policy = SeedPolicy(cfg.seed_mode, cfg.base_seed)
+    seed_neoradium_global(policy)
+
+    vec_length, fft_size = VEC_LENGTH, FFT_SIZE
+    channel_samples = load_city_channel_samples(cfg.deepmimo_cache_dir, scenario_name)
+    logger.info(f"🏙️ {scenario_name} {assigned_standard} {mcs_name}: {len(channel_samples)} cached channel samples")
+
+    configs = {c.mcs_name: c for c in MCSManager().get_mcs_configs(assigned_standard)}
+    if mcs_name not in configs:
+        raise ValueError(f"{mcs_name} is not an MCS of {assigned_standard}: {list(configs)}")
+    config = configs[mcs_name]
+
+    signal_gen = SignalGenerator()
+    signal_gen.set_standard(assigned_standard)
+    signal_gen.seed_policy = policy
+    signals, labels = signal_gen.generate_mcs_signals(
+        mcs_name=config.mcs_name,
+        num_signals=cfg.num_samples,
+        vec_length=vec_length,
+        standard=assigned_standard
+    )
+    if not signals:
+        raise RuntimeError(f"Dataset generation failed: no signals for {scenario_name}-{assigned_standard}-{mcs_name}")
+
+    provenance = _provenance() if cfg.write_manifest else None
+    coding_file = os.path.join(cfg.coding_cache_dir, v1_cache_filename(assigned_standard, config.modulation, config.code_rate))
+    coding_digest = entry_digest(*load_entry(coding_file)) if (cfg.write_manifest and os.path.exists(coding_file)) else None
+    deepmimo_sha = _sha256_file(os.path.join(cfg.deepmimo_cache_dir, f"{scenario_name}_3p5_samples.pkl")) if cfg.write_manifest else None
+
+    channel_processor = ChannelProcessor(cache_dir=cfg.deepmimo_cache_dir)
+    written: List[str] = []
+
+    # Process each SNR and doppler combination (same loop order as the original run)
+    for snr_db in cfg.snr_levels:
+        for doppler_profile in cfg.mobilities:
+            spectrograms = []
+            num_samples = len(signals)
+
+            # Channel selection depends on the scenario only (as in the original run)
+            random.seed(policy.channel_selection(scenario_name))
+            selected_channels = random.sample(channel_samples, min(num_samples, len(channel_samples)))
+
+            for sample_idx in range(num_samples):
+                try:
+                    # Select TX signal and channel
+                    tx_signal = signals[sample_idx % len(signals)]
+                    channel_sample = selected_channels[sample_idx % len(selected_channels)]
+
+                    # Apply TDL channel stabilization margin
+                    margin_length = MARGIN_LENGTH
+                    total_needed = vec_length + margin_length
+
+                    if len(tx_signal) >= total_needed:
+                        signal_with_margin = tx_signal[:total_needed]
+                    else:
+                        signal_with_margin = np.tile(tx_signal, (total_needed // len(tx_signal)) + 1)[:total_needed]
+
+                    # Apply Neoradium TDL channel with consistent noise seed
+                    noise_seed = policy.noise(scenario_name, assigned_standard, config.mcs_name, sample_idx)
+                    tdl_seed = policy.tdl(scenario_name, assigned_standard, config.mcs_name, snr_db, doppler_profile, sample_idx)
+                    rx_signal_with_margin = channel_processor.apply_neoradium_channel_with_cache(
+                        signal_with_margin,
+                        channel_sample,
+                        assigned_standard,
+                        doppler_profile,
+                        snr_db,
+                        scenario_name=scenario_name,
+                        noise_seed=noise_seed,
+                        tdl_seed=tdl_seed,
+                    )
+
+                    # Remove margin and use stabilized signal
+                    if len(rx_signal_with_margin) >= total_needed:
+                        rx_signal = rx_signal_with_margin[margin_length:margin_length + vec_length]
+                    else:
+                        rx_signal = rx_signal_with_margin[-vec_length:]
+
+                    # Generate spectrogram (always 128x128)
+                    spectrogram = channel_processor._generate_spectrogram(
+                        rx_signal,
+                        fft_size,
+                        assigned_standard,
+                        target_size=TARGET_SIZE,
+                        apply_enhancement=APPLY_SPECTROGRAM_ENHANCEMENT
+                    )
+
+                    spectrograms.append(spectrogram)
+
+                    if (sample_idx + 1) % 100 == 0:
+                        logger.info(f"            📈 {config.mcs_name} {snr_db}dB {doppler_profile}: {sample_idx + 1}/{num_samples}")
+
+                except Exception as e:
+                    logger.error(f"Error processing sample {sample_idx}: {e}")
+                    raise RuntimeError(f"Channel processing failed: {e}")
+
+            # Save individual file per config
+            timestamp = cfg.timestamp or datetime.now().strftime("%Y-%m-%d_%H-%M-%S")
+            rate_str = rate_folder(config.code_rate)
+
+            spectrogram_config = channel_processor.spectrogram_configs.get(
+                assigned_standard,
+                channel_processor.spectrogram_configs['default']
             )
-            
-            logger.info(f"\n📊 Generation Summary:")
-            logger.info(f"   ✅ Scenarios: {total_scenarios}")
-            logger.info(f"   ✅ Standard-size combinations: {total_combinations}")
-            logger.info(f"   ✅ Expected samples per config: 1000")
-            logger.info(f"   ✅ Storage: {SPECTROGRAM_BASE_DIR}/")
-            
-            logger.info(f"\n🎯 Generated Structure:")
-            for scenario, scenario_data in results.items():
-                standards_generated = list(scenario_data.keys())
-                logger.info(f"   {scenario}: {standards_generated}")
-            
-            logger.info("\n✅ Multi-city wireless dataset generation successful!")
-        else:
-            logger.error("❌ No datasets generated")
-            sys.exit(1)
-            
+            window_label = f"win{spectrogram_config.nperseg}_ovlp{spectrogram_config.noverlap}"
+
+            folder_path = os.path.join(
+                cfg.output_dir,
+                scenario_name,
+                assigned_standard,
+                config.modulation,
+                rate_str,
+                f"SNR{snr_db}dB",
+                doppler_profile,
+                window_label,
+                f"{vec_length}samples",
+                f"{fft_size}FFT",
+                timestamp,
+                "spectrograms"
+            )
+
+            os.makedirs(folder_path, exist_ok=True)
+
+            spectrogram_array = np.array(spectrograms, dtype=np.float32)
+            # Integrity gates (shape / NaN-Inf): fail loudly, never write a bad file
+            expected_shape = (num_samples, TARGET_SIZE, TARGET_SIZE)
+            if spectrogram_array.shape != expected_shape:
+                raise RuntimeError(f"shape gate: {spectrogram_array.shape} != {expected_shape}")
+            if not np.isfinite(spectrogram_array).all():
+                raise RuntimeError(f"NaN/Inf gate: NaN={np.isnan(spectrogram_array).sum()} Inf={np.isinf(spectrogram_array).sum()}")
+            # Derive final spectrogram dimensions directly from the array
+            freq_bins = int(spectrogram_array.shape[1]) if spectrogram_array.ndim >= 2 else 0
+            time_bins = int(spectrogram_array.shape[2]) if spectrogram_array.ndim >= 3 else freq_bins
+            stats = {
+                'mean': float(np.mean(spectrogram_array)),
+                'std': float(np.std(spectrogram_array)),
+                'min': float(np.min(spectrogram_array)),
+                'max': float(np.max(spectrogram_array))
+            }
+
+            file_data = {
+                'spectrograms': spectrogram_array,
+                'configuration': {
+                    'standard': assigned_standard,
+                    'modulation': config.modulation,
+                    'code_rate': config.code_rate,
+                    'channel_coding': f'{assigned_standard} Channel Coding',
+                    'snr': snr_db,
+                    'speed': doppler_profile,
+                    'signal_length': vec_length,
+                    'fft_size': fft_size,
+                    'nperseg': spectrogram_config.nperseg,
+                    'noverlap': spectrogram_config.noverlap,
+                    'sample_rate': spectrogram_config.sample_rate,
+                    'freq_resolution_hz': spectrogram_config.sample_rate / fft_size,
+                    'time_resolution_ms': (spectrogram_config.nperseg - spectrogram_config.noverlap) / spectrogram_config.sample_rate * 1000,
+                    'freq_bins': freq_bins,
+                    'time_bins': time_bins
+                },
+                'statistics': stats
+            }
+
+            file_path = os.path.join(folder_path, f"spectrogram_{vec_length}samples_{fft_size}FFT.pkl")
+            with open(file_path, 'wb') as f:
+                pickle.dump(file_data, f)
+            written.append(file_path)
+
+            if cfg.write_manifest:
+                manifest = {
+                    "dataset": "LWM-Spectro-Data v1 regeneration (lwm-spectro-data, branch repro/dropbox-v1)",
+                    "condition": {"scenario": scenario_name, "standard": assigned_standard, "mcs_name": config.mcs_name,
+                                  "modulation": config.modulation, "code_rate": config.code_rate, "snr_db": snr_db,
+                                  "mobility": doppler_profile, "num_samples": num_samples},
+                    "seed_policy": policy.describe(),
+                    "coding_mode": cfg.coding_mode,
+                    "coding_cache_entry": {"file": os.path.basename(coding_file), "digest": coding_digest},
+                    "deepmimo_cache_sha256": deepmimo_sha,
+                    "spectrograms_sha256": __import__("hashlib").sha256(spectrogram_array.tobytes()).hexdigest(),
+                    "provenance": provenance,
+                    "created": datetime.now().isoformat(timespec="seconds"),
+                }
+                with open(os.path.join(folder_path, "manifest.json"), "w") as mf:
+                    json.dump(manifest, mf, indent=2)
+
+            file_size = os.path.getsize(file_path) / (1024*1024)
+            logger.info(f"            💾 {config.mcs_name} {snr_db}dB {doppler_profile}: {file_size:.1f}MB, {len(spectrograms)} spectrograms")
+
+            # Append summary to global SNR log for later normalization use
+            log_entry = (
+                f"{scenario_name},{assigned_standard},{config.mcs_name},{rate_str},"
+                f"{snr_db},{doppler_profile},{len(spectrograms)},"
+                f"{stats['mean']:.6f},{stats['std']:.6f},{stats['min']:.6f},{stats['max']:.6f},"
+                f"{spectrogram_config.sample_rate:.2f},{spectrogram_config.nperseg},{spectrogram_config.noverlap}\n"
+            )
+            log_dir = os.path.join(cfg.output_dir, "logs")
+            os.makedirs(log_dir, exist_ok=True)
+            log_path = os.path.join(log_dir, "snr_statistics.csv")
+            if not os.path.exists(log_path):
+                with open(log_path, 'w') as log_file:
+                    log_file.write(
+                        "scenario,standard,mcs,code_rate,snr_db,doppler,num_samples,mean,std,min,max,sample_rate_hz,nperseg,noverlap\n"
+                    )
+            with open(log_path, 'a') as log_file:
+                log_file.write(log_entry)
+
+    return written
+
+
+def plan_units(cfg: GenerationConfig) -> List[Tuple[str, str, str]]:
+    """(scenario, standard, mcs_name) units in the original loop order."""
+    from .mcs_configs import MCSManager
+
+    wanted = None if not cfg.mcs else {mcs_internal_name(m) for m in cfg.mcs}
+    manager = MCSManager()
+    units = []
+    for scenario in cfg.scenarios:
+        for standard in cfg.standards:
+            for c in manager.get_mcs_configs(standard):
+                if wanted is None or c.mcs_name in wanted:
+                    units.append((scenario, standard, c.mcs_name))
+    if wanted is not None:
+        missing = wanted - {u[2] for u in units}
+        if missing:
+            raise ValueError(f"MCS not found in the selected standards: {sorted(missing)}")
+    return units
+
+
+def create_multi_city_dataset(cfg: GenerationConfig | None = None, workers: int = 1) -> Dict[Tuple[str, str, str], List[str]]:
+    """Generate the configured part of the dataset. Default ``cfg`` = full Dropbox v1 release."""
+    from .seeding import SeedPolicy
+    from .signal_generator import default_prbs_path
+
+    cfg = cfg or GenerationConfig()
+    _export_paths(cfg)
+    units = plan_units(cfg)
+    logger.info("🚀 LWM-Spectro-Data v1 generation: %d cities x %s -> %d units, %d SNR x %d mobility, %d samples/file",
+                len(cfg.scenarios), cfg.standards, len(units), len(cfg.snr_levels), len(cfg.mobilities), cfg.num_samples)
+    logger.info("   seed=%s(base %d) coding=%s out=%s", cfg.seed_mode, cfg.base_seed, cfg.coding_mode, cfg.output_dir)
+
+    if cfg.coding_mode == "v1":
+        from .v1_coding_cache import ensure_v1_coding_cache
+        prbs_path = default_prbs_path()
+        ensure_v1_coding_cache(cfg.coding_cache_dir, prbs_path, SeedPolicy(cfg.seed_mode, cfg.base_seed), cfg.standards)
+
+    results: Dict[Tuple[str, str, str], List[str]] = {}
+    if workers <= 1:
+        for unit in units:
+            results[unit] = generate_unit(cfg, *unit)
+        return results
+
+    import multiprocessing as mp
+    from concurrent.futures import ProcessPoolExecutor, as_completed
+    for var in ("OMP_NUM_THREADS", "TF_NUM_INTRAOP_THREADS", "TF_NUM_INTEROP_THREADS"):
+        os.environ.setdefault(var, "1")
+    with ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn")) as ex:
+        futures = {ex.submit(generate_unit, cfg, *unit): unit for unit in units}
+        for fut in as_completed(futures):
+            unit = futures[fut]
+            results[unit] = fut.result()  # re-raises a worker failure (fail fast)
+            logger.info("✅ unit done %s (%d/%d)", unit, len(results), len(units))
+    return results
+
+
+def build_arg_parser():
+    import argparse
+    p = argparse.ArgumentParser(
+        prog="python -m core.receiver_pipeline",
+        description="Regenerate the Dropbox LWM-Spectro-Data (v1) spectrograms. Defaults = full release.")
+    p.add_argument("--cities", nargs="+", default=["all"], help="city names or prefixes (city_0 ...), or 'all'")
+    p.add_argument("--standards", nargs="+", default=STANDARDS, choices=STANDARDS)
+    p.add_argument("--mcs", nargs="+", default=None, help="e.g. QPSK_1/2 QAM16_3/4 (default: all MCS)")
+    p.add_argument("--snr", nargs="+", type=int, default=SNR_LEVELS)
+    p.add_argument("--mobility", nargs="+", default=list(SPEED_SCENARIOS), choices=list(SPEED_SCENARIOS))
+    p.add_argument("--num-samples", type=int, default=NUM_SAMPLES, help="spectrograms per file (release: 1000)")
+    p.add_argument("--out", default=None, help="output root (default: LS_SPECTROGRAM_DIR or ./spectrograms)")
+    p.add_argument("--deepmimo-cache", default=None, help="dir with <city>_3p5_samples.pkl (default: LS_DEEPMIMO_CACHE_DIR or ./deepmimo_cache)")
+    p.add_argument("--coding-cache", default=None, help="channel-coding cache dir (default: LS_CODING_CACHE_DIR or ./channel_coding_cache)")
+    p.add_argument("--coding-mode", choices=["v1", "as-is"], default="v1",
+                   help="v1: build/verify the pre-09-19 coding cache used by the release (default)")
+    p.add_argument("--seed", type=int, default=0, help="base seed for deterministic mode")
+    p.add_argument("--legacy-random", action="store_true",
+                   help="original seeding: salted hash() + unseeded NeoRadium TDL (not reproducible)")
+    p.add_argument("--timestamp", default=None, help="fixed timestamp folder name (default: now, per file)")
+    p.add_argument("--workers", type=int, default=1, help="parallel (city, standard, MCS) units")
+    p.add_argument("--no-manifest", action="store_true", help="do not write manifest.json")
+    return p
+
+
+def main(argv: Optional[List[str]] = None) -> None:
+    """CLI entry point."""
+    logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+    args = build_arg_parser().parse_args(argv)
+    cfg = GenerationConfig(
+        scenarios=args.cities, standards=args.standards, mcs=args.mcs, snr_levels=args.snr,
+        mobilities=args.mobility, num_samples=args.num_samples, output_dir=args.out,
+        deepmimo_cache_dir=args.deepmimo_cache, coding_cache_dir=args.coding_cache, coding_mode=args.coding_mode,
+        seed_mode="legacy" if args.legacy_random else "deterministic", base_seed=args.seed,
+        timestamp=args.timestamp, write_manifest=not args.no_manifest,
+    )
+    try:
+        results = create_multi_city_dataset(cfg, workers=args.workers)
     except Exception as e:
-        logger.error(f"❌ Critical error - terminating execution")
-        logger.error(f"   Error: {e}")
+        logger.error(f"❌ Critical error - terminating execution: {e}")
         import traceback
         traceback.print_exc()
         sys.exit(1)
+    n_files = sum(len(v) for v in results.values())
+    logger.info(f"✅ Generated {n_files} files in {len(results)} units under {cfg.output_dir}")
+
 
 if __name__ == "__main__":
     main()
-    

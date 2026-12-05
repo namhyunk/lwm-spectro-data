@@ -1,0 +1,32 @@
+# Environment for reproducing Dropbox `LWM-Spectro-Data` (v1, generated 2025-09-23 @ 67243db).
+# Pins = pyproject.toml @ 67243db where exact (neoradium v0.2.0, deepmimo 4.0.0b10),
+# otherwise latest release as of ~2025-09-01 compatible with sionna 1.1.0 (numpy<2).
+# See docs/progress/261204_dropbox_v1_repro.md (Step 0). Resolved lock: env/repro_dropbox_v1.lock.txt
+#
+# Create (keep caches off /home):
+#   export CONDA_PKGS_DIRS=/scratch/$USER/conda-pkgs PIP_CACHE_DIR=/scratch/$USER/pip-cache
+#   conda env create -p /scratch/$USER/envs/lwm-spectro-gen -f env/repro_dropbox_v1.yml
+name: lwm-spectro-gen
+channels:
+  - conda-forge
+dependencies:
+  - python=3.11
+  - gnuradio=3.10.12.0
+  - numpy=1.26.4
+  - scipy=1.16.1
+  - matplotlib=3.10.6
+  - pip
+  - pip:
+      - numpy==1.26.4
+      - sionna==1.1.0
+      - sionna-rt==1.1.0
+      # sionna requires the `tensorflow` dist; installing `tensorflow-cpu` too makes pip pull the
+      # latest `tensorflow` alongside and the two overwrite each other's .so files (ImportError).
+      - tensorflow==2.20.0
+      - keras==3.11.3
+      - ml-dtypes==0.5.3
+      - deepmimo==4.0.0b10
+      - pandas==2.3.2  # deepmimo 4.0.0b10 imports pandas without declaring it; without it DeepMIMOChannelExtractor raises
+      - scikit-commpy==0.8.0
+      - neoradium @ git+https://github.com/InterDigitalInc/NeoRadium.git@v0.2.0
+      - pytest==8.4.1  # tests only (tests/test_repro_v1.py)
