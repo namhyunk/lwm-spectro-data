@@ -690,16 +690,30 @@ def generate_unit(cfg: GenerationConfig, scenario_name: str, assigned_standard: 
             )
             log_dir = os.path.join(cfg.output_dir, "logs")
             os.makedirs(log_dir, exist_ok=True)
-            log_path = os.path.join(log_dir, "snr_statistics.csv")
-            if not os.path.exists(log_path):
-                with open(log_path, 'w') as log_file:
-                    log_file.write(
-                        "scenario,standard,mcs,code_rate,snr_db,doppler,num_samples,mean,std,min,max,sample_rate_hz,nperseg,noverlap\n"
-                    )
-            with open(log_path, 'a') as log_file:
-                log_file.write(log_entry)
+            append_snr_log(os.path.join(log_dir, "snr_statistics.csv"), log_entry)
 
     return written
+
+
+SNR_LOG_HEADER = ("scenario,standard,mcs,code_rate,snr_db,doppler,num_samples,mean,std,min,max,"
+                  "sample_rate_hz,nperseg,noverlap\n")
+
+
+def append_snr_log(log_path: str, entry: str) -> None:
+    """Append one row to the shared snr_statistics.csv; safe when several worker processes write at once.
+
+    The header is written once, by whichever writer finds the file empty while holding an exclusive lock.
+    """
+    import fcntl
+    with open(log_path, "a") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+        except OSError:  # file system without flock support: fall back to unlocked append
+            pass
+        if os.fstat(fh.fileno()).st_size == 0:
+            fh.write(SNR_LOG_HEADER)
+        fh.write(entry)
+        fh.flush()
 
 
 def plan_units(cfg: GenerationConfig) -> List[Tuple[str, str, str]]:
@@ -750,10 +764,17 @@ def create_multi_city_dataset(cfg: GenerationConfig | None = None, workers: int 
         os.environ.setdefault(var, "1")
     with ProcessPoolExecutor(max_workers=workers, mp_context=mp.get_context("spawn")) as ex:
         futures = {ex.submit(generate_unit, cfg, *unit): unit for unit in units}
-        for fut in as_completed(futures):
-            unit = futures[fut]
-            results[unit] = fut.result()  # re-raises a worker failure (fail fast)
-            logger.info("✅ unit done %s (%d/%d)", unit, len(results), len(units))
+        try:
+            for fut in as_completed(futures):
+                unit = futures[fut]
+                results[unit] = fut.result()  # re-raises a worker failure
+                logger.info("✅ unit done %s (%d/%d)", unit, len(results), len(units))
+        except BaseException:
+            # fail fast: drop every unit not yet started (running units finish), then re-raise
+            n_cancelled = sum(f.cancel() for f in futures)
+            logger.error("❌ unit failed; cancelled %d pending units", n_cancelled)
+            ex.shutdown(wait=True, cancel_futures=True)
+            raise
     return results
 
 

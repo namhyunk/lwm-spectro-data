@@ -136,7 +136,7 @@ def main() -> None:
         for r in ok:
             groups.setdefault((r["city"], r["standard"], r["snr"], r["mobility"]), []).append(r)
         for rs in groups.values():
-            for k in ("mean", "std"):
+            for k in ("mean", "std", "max"):
                 sd = float(np.sqrt(np.nanmean([r[f"{k}_var"] for r in rs])))
                 for r in rs:
                     r[f"z_{k}"] = (r[f"{k}_db"] - r[f"{k}_gen"]) / (sd * np.sqrt(1 + 1 / K)) if sd > 0 else float("nan")
@@ -153,6 +153,7 @@ def main() -> None:
         summary.update({
             "abs_z_mean_lt3_frac": float(np.mean([abs(r["z_mean"]) < 3 for r in ok])),
             "abs_z_std_lt3_frac": float(np.mean([abs(r["z_std"]) < 3 for r in ok])),
+            "abs_z_max_lt3_frac": float(np.mean([abs(r["z_max"]) < 3 for r in ok])),  # reported, not in PASS
             "z_mean_mean_sd": [float(np.nanmean([r["z_mean"] for r in ok])), float(np.nanstd([r["z_mean"] for r in ok]))],
             "ks_le_null_p99_frac": float(np.mean([r["ks"] <= ks_p99 for r in ok])), "ks_null_p99": ks_p99,
         })
@@ -164,7 +165,7 @@ def main() -> None:
     summary["PASS"] = passed
 
     cols = ["city", "standard", "mcs", "snr", "mobility", "missing", "l1_ok", "mean_db", "mean_gen", "dmean", "z_mean",
-            "std_db", "std_gen", "z_std", "max_db", "max_gen", "freq_corr_min", "ks"]
+            "std_db", "std_gen", "z_std", "max_db", "max_gen", "z_max", "freq_corr_min", "ks"]
     with open(args.out / "compare_conditions.csv", "w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=cols, extrasaction="ignore")
         w.writeheader()

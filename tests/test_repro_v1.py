@@ -147,3 +147,34 @@ def test_configuration_matches_dropbox_release(tmp_path):
         ref = pickle.load(f)
     assert set(gen) == set(ref)
     assert gen["configuration"] == ref["configuration"]
+
+
+def test_snr_log_concurrent_writers_single_header(tmp_path):
+    """Several worker processes appending at once -> exactly one header, no lost rows."""
+    import multiprocessing as mp
+    from core.receiver_pipeline import SNR_LOG_HEADER
+    log_path = str(tmp_path / "snr_statistics.csv")
+    rows = [f"city_0,WiFi,QPSK_1/2,rate1-2,{i},static,1,0,0,0,0,30720000.00,384,288\n" for i in range(64)]
+    with mp.get_context("spawn").Pool(8) as pool:
+        pool.starmap(_append_one, [(log_path, r) for r in rows])
+    lines = open(log_path).read().splitlines(keepends=True)
+    assert lines.count(SNR_LOG_HEADER) == 1 and lines[0] == SNR_LOG_HEADER
+    assert sorted(lines[1:]) == sorted(rows)
+
+
+def _append_one(log_path: str, row: str) -> None:
+    from core.receiver_pipeline import append_snr_log
+    append_snr_log(log_path, row)
+
+
+def test_parallel_failure_cancels_pending_units(tmp_path, caplog):
+    """A failing unit stops the run: the error propagates and units not yet started are cancelled."""
+    from core.receiver_pipeline import create_multi_city_dataset
+    cfg = GenerationConfig(scenarios=["city_0"], standards=["WiFi"], snr_levels=[10], mobilities=["static"],
+                           num_samples=2, output_dir=str(tmp_path / "out"),
+                           deepmimo_cache_dir=str(tmp_path / "no_such_cache"), coding_mode="as-is",
+                           write_manifest=False)
+    assert len(plan_units(cfg)) == 8
+    with caplog.at_level("ERROR"), pytest.raises(Exception):
+        create_multi_city_dataset(cfg, workers=2)
+    assert "cancelled" in caplog.text
